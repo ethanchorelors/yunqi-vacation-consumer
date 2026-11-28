@@ -1,0 +1,739 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --card: #ffffff;
+  --tx: #181818;
+  --tx2: #6a6a6a;
+  --tx3: #8e8e93;
+  --line: #e5e5ea;
+  --line2: #f2f2f7;
+  --bg: #f5f5f7;
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-serif: "Noto Serif SC", "Songti SC", Georgia, serif;
+}
+
+.dark {
+  color-scheme: dark;
+  --card: #16171a;
+  --tx: #f5f5f7;
+  --tx2: #a1a1a6;
+  --tx3: #787880;
+  --line: #27282d;
+  --line2: #1c1d21;
+  --bg: #0b0c0e;
+}
+
+/* 中性骨架（页面级，永不随产品变化） */
+[data-theme="neutral"] {
+  --pri: #3a3a3c;
+  --pri-d: #181818;
+  --pri-l: #ececef;
+  --pri-xl: #f5f5f7;
+  --acc: #c84b31;
+  --acc-d: #a63a23;
+  --acc-l: #fdf0ec;
+  --bg: #f5f5f7;
+  --g1a: #e5e5ea;
+  --g1b: #c7c7cc;
+  --g1c: #8e8e93;
+}
+
+.dark [data-theme="neutral"] {
+  --pri: #a1a1a6;
+  --pri-d: #f5f5f7;
+  --pri-l: #232429;
+  --pri-xl: #1c1d21;
+  --acc: #e67255;
+  --acc-d: #b84a2f;
+  --acc-l: #2b1a16;
+  --bg: #0b0c0e;
+  --g1a: #27282d;
+  --g1b: #1c1d21;
+  --g1c: #121316;
+}
+
+.dark .bg-white {
+  background-color: var(--card);
+}
+
+.dark .bg-white\/95 {
+  background-color: rgba(19, 29, 27, 0.94);
+}
+
+.dark .bg-white\/90 {
+  background-color: rgba(19, 29, 27, 0.9);
+}
+
+.dark .bg-white\/80 {
+  background-color: rgba(19, 29, 27, 0.8);
+}
+
+.dark .bg-slate-50,
+.dark .bg-slate-100 {
+  background-color: #182422;
+}
+
+.dark .bg-amber-50 {
+  background-color: #292012;
+}
+
+.dark .border-amber-200,
+.dark .border-amber-300 {
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+.dark .text-amber-950,
+.dark .text-amber-900 {
+  color: #fde68a;
+}
+
+.dark .text-amber-800,
+.dark .text-amber-700 {
+  color: #fcd34d;
+}
+
+.dark .bg-emerald-50 {
+  background-color: #122620;
+}
+
+.dark .text-emerald-800,
+.dark .text-emerald-700 {
+  color: #6ee7b7;
+}
+
+.dark .text-slate-900,
+.dark .text-slate-800 {
+  color: var(--tx);
+}
+
+.dark .text-slate-600,
+.dark .text-slate-500 {
+  color: var(--tx2);
+}
+
+.power-saving .theme-skeleton,
+.power-saving .theme-skeleton-strong,
+.power-saving .route-flow-dash,
+.power-saving .coupon-expiring-glow,
+.power-saving .butler-reply-breathing,
+.power-saving .weather-alert-scan-beam,
+.power-saving .weather-alert-scan-line {
+  animation: none;
+}
+
+/* 产品级主题预设库（平台运营指定，商家不可覆盖） */
+[data-theme="ocean"] {
+  --pri: #0b73aa;
+  --pri-d: #08557f;
+  --pri-l: #e3f1fa;
+  --pri-xl: #f2f9fd;
+  --acc: #c94c2c;
+  --acc-d: #a3391e;
+  --acc-l: #fff0eb;
+  --g1a: #95dff0;
+  --g1b: #2b92c9;
+  --g1c: #0d588a;
+  --g2a: #ffe3b8;
+  --g2b: #f39c63;
+  --g2c: #c9583e;
+  --g3a: #a8e8dc;
+  --g3b: #44b19f;
+  --g3c: #1f746b;
+  --g4a: #bfd9f2;
+  --g4b: #6495c7;
+  --g4c: #325e8c;
+}
+
+[data-theme="forest"] {
+  --pri: #10786c;
+  --pri-d: #0a584f;
+  --pri-l: #e4f2f0;
+  --pri-xl: #f1f8f7;
+  --acc: #c94c2c;
+  --acc-d: #a3391e;
+  --acc-l: #fff0eb;
+  --g1a: #c6e8b0;
+  --g1b: #5eb070;
+  --g1c: #246d46;
+  --g2a: #a8e0c8;
+  --g2b: #41a884;
+  --g2c: #176953;
+  --g3a: #ffe0b2;
+  --g3b: #eb9a5a;
+  --g3c: #b96932;
+  --g4a: #d8e8c0;
+  --g4b: #7fb066;
+  --g4c: #477436;
+}
+
+[data-theme="heritage"] {
+  --pri: #7d4f32;
+  --pri-d: #5c3821;
+  --pri-l: #f4eae2;
+  --pri-xl: #fbf6f1;
+  --acc: #b33b30;
+  --acc-d: #8f2c23;
+  --acc-l: #fcedeb;
+  --g1a: #e8dccb;
+  --g1b: #b3997b;
+  --g1c: #755b40;
+  --g2a: #d9cbb8;
+  --g2b: #9e8363;
+  --g2c: #5e4935;
+  --g3a: #e5c9a8;
+  --g3b: #be895a;
+  --g3c: #855431;
+  --g4a: #dcd6cc;
+  --g4b: #938a7e;
+  --g4c: #5c554b;
+}
+
+[data-theme="grassland"] {
+  --pri: #588620;
+  --pri-d: #416515;
+  --pri-l: #edf5e1;
+  --pri-xl: #f6faf0;
+  --acc: #c25914;
+  --acc-d: #9a430b;
+  --acc-l: #fff2e6;
+  --g1a: #dcf0a8;
+  --g1b: #82ba49;
+  --g1c: #497e23;
+  --g2a: #bfe8f5;
+  --g2b: #68b2cf;
+  --g2c: #307999;
+  --g3a: #ffe9a8;
+  --g3b: #edb043;
+  --g3c: #be7b1b;
+  --g4a: #e8f2c0;
+  --g4b: #9fc26a;
+  --g4c: #648e39;
+}
+
+[data-theme="snow"] {
+  --pri: #3c6e96;
+  --pri-d: #294f6e;
+  --pri-l: #e8f1f8;
+  --pri-xl: #f4f9fc;
+  --acc: #c6532f;
+  --acc-d: #9e3e20;
+  --acc-l: #fceee8;
+  --g1a: #edf6fc;
+  --g1b: #9ec5df;
+  --g1c: #5483a8;
+  --g2a: #e4eef6;
+  --g2b: #90b4cf;
+  --g2c: #527796;
+  --g3a: #ffe0d0;
+  --g3b: #e6926a;
+  --g3c: #b25a36;
+  --g4a: #edf4fa;
+  --g4b: #a3c2d9;
+  --g4c: #658ba8;
+}
+
+[data-theme="city"] {
+  --pri: #4c4dc2;
+  --pri-d: #353496;
+  --pri-l: #ececfb;
+  --pri-xl: #f6f6fd;
+  --acc: #c93864;
+  --acc-d: #a1274d;
+  --acc-l: #ffedf3;
+  --g1a: #cfcfff;
+  --g1b: #7878e3;
+  --g1c: #4344b0;
+  --g2a: #ffd3e2;
+  --g2b: #e6789c;
+  --g2c: #b43d63;
+  --g3a: #ffe3b8;
+  --g3b: #eba654;
+  --g3c: #be7222;
+  --g4a: #c9d8f5;
+  --g4b: #7594d4;
+  --g4c: #4362a6;
+}
+
+[data-theme="desert"] {
+  --pri: #b85a1c;
+  --pri-d: #8f400e;
+  --pri-l: #fbeee4;
+  --pri-xl: #fdf7f2;
+  --acc: #147d78;
+  --acc-d: #0c5c58;
+  --acc-l: #e7f6f5;
+  --g1a: #f7d5b2;
+  --g1b: #d98245;
+  --g1c: #914416;
+  --g2a: #e8d5c4;
+  --g2b: #9e6b52;
+  --g2c: #543227;
+  --g3a: #b8ebe3;
+  --g3b: #4ca39a;
+  --g3c: #1c6662;
+  --g4a: #f2dfc4;
+  --g4b: #c79a63;
+  --g4c: #805729;
+}
+
+[data-theme="blossom"] {
+  --pri: #a9385a;
+  --pri-d: #832542;
+  --pri-l: #fae8ee;
+  --pri-xl: #fdf4f7;
+  --acc: #4a7a42;
+  --acc-d: #355b2f;
+  --acc-l: #eef6ec;
+  --g1a: #fad8e2;
+  --g1b: #d67693;
+  --g1c: #943453;
+  --g2a: #ffe1cc;
+  --g2b: #e08d6c;
+  --g2c: #a64d36;
+  --g3a: #d8edd4;
+  --g3b: #74ad6e;
+  --g3c: #3b6b38;
+  --g4a: #e8dcf5;
+  --g4b: #9e82bd;
+  --g4c: #5d437a;
+}
+
+[data-theme="autumn"] {
+  --pri: #9a6710;
+  --pri-d: #744c07;
+  --pri-l: #faf0d7;
+  --pri-xl: #fdf8eb;
+  --acc: #b83b2c;
+  --acc-d: #8f291d;
+  --acc-l: #fdeeed;
+  --g1a: #fae4a8;
+  --g1b: #d49b38;
+  --g1c: #8a5b11;
+  --g2a: #fad2c3;
+  --g2b: #d66d52;
+  --g2c: #963523;
+  --g3a: #d2e8dc;
+  --g3b: #68a384;
+  --g3c: #2f664b;
+  --g4a: #e8dec8;
+  --g4b: #ab956c;
+  --g4c: #695738;
+}
+
+/* 产品级主题深色变量映射（全局暗黑 / 省电模式强制暗黑共用） */
+.dark [data-theme="ocean"] {
+  --pri: #58b8eb;
+  --pri-d: #1f74a3;
+  --pri-l: #122938;
+  --pri-xl: #0d1d28;
+  --acc: #f07656;
+  --acc-d: #bd4c30;
+  --acc-l: #2b1814;
+}
+
+.dark [data-theme="forest"] {
+  --pri: #4ec4b0;
+  --pri-d: #187869;
+  --pri-l: #112c27;
+  --pri-xl: #0c1f1c;
+  --acc: #f07656;
+  --acc-d: #bd4c30;
+  --acc-l: #2b1814;
+}
+
+.dark [data-theme="heritage"] {
+  --pri: #d2966d;
+  --pri-d: #855233;
+  --pri-l: #291e17;
+  --pri-xl: #1e1510;
+  --acc: #e4695d;
+  --acc-d: #a63a30;
+  --acc-l: #2c1715;
+}
+
+.dark [data-theme="grassland"] {
+  --pri: #95cf51;
+  --pri-d: #4c7818;
+  --pri-l: #1a2912;
+  --pri-xl: #131e0d;
+  --acc: #ee823c;
+  --acc-d: #ad5014;
+  --acc-l: #2b1b10;
+}
+
+.dark [data-theme="snow"] {
+  --pri: #75aed9;
+  --pri-d: #35678f;
+  --pri-l: #132534;
+  --pri-xl: #0e1b26;
+  --acc: #ea7b57;
+  --acc-d: #ae4827;
+  --acc-l: #2a1813;
+}
+
+.dark [data-theme="city"] {
+  --pri: #8b8cf5;
+  --pri-d: #4a4bc2;
+  --pri-l: #191a38;
+  --pri-xl: #121329;
+  --acc: #eb638b;
+  --acc-d: #ab3156;
+  --acc-l: #2c141d;
+}
+
+.dark [data-theme="desert"] {
+  --pri: #ee8e4d;
+  --pri-d: #9e4b16;
+  --pri-l: #2b1c12;
+  --pri-xl: #1f140d;
+  --acc: #43b5ae;
+  --acc-d: #146e69;
+  --acc-l: #112927;
+}
+
+.dark [data-theme="blossom"] {
+  --pri: #ea7094;
+  --pri-d: #993252;
+  --pri-l: #2d1620;
+  --pri-xl: #211017;
+  --acc: #7bbf6f;
+  --acc-d: #3f6e37;
+  --acc-l: #162614;
+}
+
+.dark [data-theme="autumn"] {
+  --pri: #dfa33e;
+  --pri-d: #875a0c;
+  --pri-l: #292110;
+  --pri-xl: #1e180c;
+  --acc: #e66b5c;
+  --acc-d: #a6382b;
+  --acc-l: #2b1715;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg);
+    color: var(--tx);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--pri);
+    outline-offset: 2px;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-g1 {
+  background: linear-gradient(155deg, var(--g1a), var(--g1b) 50%, var(--g1c));
+}
+.theme-g2 {
+  background: linear-gradient(155deg, var(--g2a), var(--g2b) 50%, var(--g2c));
+}
+.theme-g3 {
+  background: linear-gradient(155deg, var(--g3a), var(--g3b) 50%, var(--g3c));
+}
+.theme-g4 {
+  background: linear-gradient(155deg, var(--g4a), var(--g4b) 50%, var(--g4c));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* 极简苹果风表面层级系统（克制细边框 + 轻量化明度区隔） */
+.surface-subtle {
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+
+.dark .surface-subtle {
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+
+.surface-card {
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 10px -4px rgba(24, 24, 24, 0.05);
+}
+
+.dark .surface-card {
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.35);
+}
+
+.surface-card-interactive {
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 10px -4px rgba(24, 24, 24, 0.05);
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease;
+}
+
+.surface-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--tx3) 45%, var(--line));
+  box-shadow: 0 10px 24px -10px rgba(24, 24, 24, 0.1);
+}
+
+.dark .surface-card-interactive {
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.35);
+}
+
+.dark .surface-card-interactive:hover {
+  border-color: color-mix(in srgb, var(--tx3) 45%, var(--line));
+  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.55);
+}
+
+.surface-hero {
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 20px -10px rgba(24, 24, 24, 0.08);
+}
+
+.dark .surface-hero {
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.45);
+}
+
+.power-saving .surface-card-interactive:hover {
+  transform: none;
+}
+
+@keyframes themeShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.theme-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--pri-xl) 20%,
+    var(--pri-l) 50%,
+    var(--pri-xl) 80%
+  );
+  background-size: 200% 100%;
+  animation: themeShimmer 1.35s ease-in-out infinite;
+}
+
+.theme-skeleton-strong {
+  background: linear-gradient(
+    90deg,
+    var(--pri-l) 20%,
+    color-mix(in srgb, var(--pri) 22%, var(--pri-l)) 50%,
+    var(--pri-l) 80%
+  );
+  background-size: 200% 100%;
+  animation: themeShimmer 1.35s ease-in-out infinite;
+}
+
+@keyframes routeFlowBreath {
+  0% {
+    stroke-dashoffset: 0;
+    stroke-opacity: 0.62;
+    stroke-width: 2.6;
+  }
+  50% {
+    stroke-dashoffset: -13;
+    stroke-opacity: 1;
+    stroke-width: 3.4;
+  }
+  100% {
+    stroke-dashoffset: -26;
+    stroke-opacity: 0.62;
+    stroke-width: 2.6;
+  }
+}
+
+.route-flow-dash {
+  stroke-dasharray: 7 6;
+  animation: routeFlowBreath 1.8s ease-in-out infinite;
+}
+
+@keyframes couponExpiringHalo {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.2), 0 0 10px 0 rgba(239, 68, 68, 0.09);
+  }
+  50% {
+    box-shadow: 0 0 0 1.5px rgba(239, 68, 68, 0.42), 0 0 16px 2px rgba(239, 68, 68, 0.2);
+  }
+}
+
+@keyframes couponExpiringHaloDark {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.24), 0 0 10px 0 rgba(248, 113, 113, 0.12);
+  }
+  50% {
+    box-shadow: 0 0 0 1.5px rgba(248, 113, 113, 0.48), 0 0 18px 2px rgba(248, 113, 113, 0.24);
+  }
+}
+
+.coupon-expiring-glow {
+  animation: couponExpiringHalo 2.6s ease-in-out infinite;
+}
+
+.dark .coupon-expiring-glow {
+  animation-name: couponExpiringHaloDark;
+}
+
+@keyframes butlerBubbleBreath {
+  0%,
+  100% {
+    opacity: 0.8;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.butler-reply-breathing {
+  animation: butlerBubbleBreath 2.6s ease-in-out infinite;
+  will-change: opacity;
+}
+
+@keyframes weatherAlertBorderScan {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.weather-alert-scan-beam {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.25) 28%,
+    rgba(254, 240, 138, 0.96) 50%,
+    rgba(255, 255, 255, 0.35) 72%,
+    transparent 100%
+  );
+  animation: weatherAlertBorderScan 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes weatherAlertLineSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.weather-alert-scan-line {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(239, 68, 68, 0.9) 25%,
+    rgba(249, 115, 22, 0.95) 55%,
+    rgba(250, 204, 21, 0.95) 85%,
+    transparent 100%
+  );
+  animation: weatherAlertLineSweep 2.4s linear infinite;
+  will-change: transform;
+}
+
+/* 度假预算双滑块控件 */
+.budget-range-input {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.budget-range-input::-webkit-slider-runnable-track {
+  height: 6px;
+  background: transparent;
+}
+
+.budget-range-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background-color: var(--card);
+  border: 2.5px solid var(--pri-d);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  margin-top: -7px;
+  cursor: grab;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.budget-range-input::-webkit-slider-thumb:active {
+  cursor: grabbing;
+  transform: scale(1.12);
+}
+
+.dark .budget-range-input::-webkit-slider-thumb {
+  border-color: var(--pri);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.budget-range-input::-moz-range-track {
+  height: 6px;
+  background: transparent;
+}
+
+.budget-range-input::-moz-range-thumb {
+  pointer-events: auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background-color: var(--card);
+  border: 2.5px solid var(--pri-d);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  cursor: grab;
+}
+
+.dark .budget-range-input::-moz-range-thumb {
+  border-color: var(--pri);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
