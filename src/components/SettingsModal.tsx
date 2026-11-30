@@ -67,7 +67,7 @@ const SETTING_HELP_TEXTS: Record<string, { title: string; desc: string }> = {
   },
   ai_features: {
     title: 'AI 避世选品与行程智谋',
-    desc: '调用 Gemini 强大智能神经网络，为您实时洞察气候、客流与同伴喜好，提供独家避世路线。',
+    desc: '启用云栖智能引擎，为您实时洞察气候、客流与同伴喜好，提供独家避世路线。',
   },
   power_saving: {
     title: '山野长效低功耗模式',
@@ -167,9 +167,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       </div>
 
       {/* 状态总览小卡片 */}
-      <div className="rounded-2xl bg-[var(--bg)] px-4 py-3 flex items-center justify-between gap-2 text-xs font-medium text-[var(--tx2)]">
+      <div className="rounded-2xl bg-[var(--bg)] px-4 py-3 flex items-center justify-between gap-2 text-xs font-medium text-[var(--tx2)] transition-colors duration-350">
         <div className="flex items-center gap-2 min-w-0 truncate">
-          <span className="w-2 h-2 rounded-full bg-[var(--pri)] shrink-0 animate-pulse" />
+          <span className="w-2 h-2 rounded-full bg-[var(--pri)] shrink-0 animate-pulse transition-colors duration-350" />
           <span className="truncate font-semibold text-[var(--tx)]">
             当前山野美学：{themeNameZh}
           </span>
@@ -465,7 +465,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
                 <p className="text-xs text-[var(--tx2)] font-normal mt-1">
-                  调用 Gemini 神经网络为您生成专属避世建议与气候备用预案
+                  智能分析生成您的专属避世建议与气候备用预案
                 </p>
               </div>
             </div>

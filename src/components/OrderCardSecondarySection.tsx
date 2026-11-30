@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Calendar,
   CheckCircle2,
   ChevronDown,
@@ -21,6 +22,7 @@ import {
   APPLE_SPRING_GENTLE,
   APPLE_SPRING_SNAPPY,
 } from '../utils/motionPrimitives';
+import { isStaticDemo } from '../utils/staticDemo';
 import {
   AnimatedVerifyIcon,
   SegmentedSlidePill,
@@ -44,7 +46,6 @@ import {
   getStepSchedule,
   TimeConflict,
 } from '../utils/itineraryHelpers';
-import { readLocalOrderReviewDraft } from '../utils/localOrderReviewDrafts';
 import {
   ItineraryLocale,
   translateDayLabel,
@@ -54,6 +55,7 @@ import {
 } from '../utils/itineraryI18n';
 import type { OrderStepContextMeta } from './OrderHealthIndexCard';
 import type { SevereWeatherAlert } from '../utils/weatherForecast';
+import { VerificationGuideModal } from './VerificationGuideModal';
 
 const LazyPreTripPrepHub = lazy(() =>
   import('./PreTripPrepHub').then((m) => ({
@@ -157,6 +159,7 @@ export interface OrderCardSecondarySectionProps {
   ) => void;
   onDeleteOrderPhoto: (orderId: string, photoId: string) => void;
   onOpenWeatherAdvice?: (alert: SevereWeatherAlert) => void;
+  onOpenQrModal?: () => void;
   onNotify: (msg: string, tone?: 'default' | 'warning') => void;
 }
 
@@ -199,16 +202,15 @@ export const OrderCardSecondarySection: React.FC<
   onUpdateOrderPhoto,
   onDeleteOrderPhoto,
   onOpenWeatherAdvice,
+  onOpenQrModal,
   onNotify,
 }) => {
   const isEn = locale === 'en';
-  const localReviewDraft = readLocalOrderReviewDraft(order.id);
-  const reviewToDisplay = localReviewDraft ?? order.review;
-  const hasLocalReviewDraft = Boolean(reviewToDisplay);
   const showHealthTab = aiFeaturesEnabled && !isCancelled;
   const [expandedAllForRangeKey, setExpandedAllForRangeKey] = useState<
     string | null
   >(null);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const rangeKey = activeFilterRange
     ? `${activeFilterRange.start}_${activeFilterRange.end}`
@@ -353,19 +355,15 @@ export const OrderCardSecondarySection: React.FC<
           <span className="min-w-0 font-bold text-[var(--tx)] truncate">
             {isDateStepFilterActive
               ? isEn
-                ? order.isDemoOrder
-                  ? `Demo steps (${visibleSteps.length}/${order.steps.length})`
-                  : `Steps on Selected Date (${visibleSteps.length}/${order.steps.length})`
-                : order.isDemoOrder
-                ? `演示节点 (${visibleSteps.length}/${order.steps.length})`
+                ? `Steps on Selected Date (${visibleSteps.length}/${order.steps.length})`
                 : `当日相关节点 (${visibleSteps.length}/${order.steps.length})`
               : isCompactCard
               ? isEn
-                ? order.isDemoOrder ? 'Demo steps (local only)' : 'Steps (Scroll inside)'
-                : order.isDemoOrder ? '演示节点（仅本地）' : '核销节点（内侧滑动）'
+                ? 'Steps (Scroll inside)'
+                : '核销节点（内侧滑动）'
               : isEn
-              ? order.isDemoOrder ? 'Demo steps (tap to simulate locally)' : 'Itinerary Steps (Tap to simulate QR scan)'
-              : order.isDemoOrder ? '演示节点（点击仅模拟本地核销）' : '核销节点（点击模拟商家扫码）'}
+              ? 'Itinerary Steps (Tap to simulate QR scan)'
+              : '核销节点（点击模拟商家扫码）'}
           </span>
 
           {activeFilterRange && order.steps.length > dateMatchingSteps.length && (
@@ -391,12 +389,26 @@ export const OrderCardSecondarySection: React.FC<
             </button>
           )}
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            aria-label={
+              isEn
+                ? 'Open step-by-step verification guide'
+                : '查看核销指南（出示核销码到商家扫码全流程）'
+            }
+            className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-full bg-[var(--pri-xl)] hover:bg-[var(--pri-l)] border border-[var(--pri)]/35 text-[11px] font-extrabold text-[var(--pri-d)] dark:text-[var(--pri)] cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[var(--acc)] shrink-0" />
+            <span>{isEn ? 'Verify Guide' : '核销指南'}</span>
+          </button>
+
           <button
             type="button"
             onClick={onToggleCardDetailMode}
             aria-expanded={!isCompactCard}
-            className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[var(--bg)] text-[11px] font-bold text-[var(--tx2)] hover:text-[var(--pri-d)] cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1 px-3 py-1 min-h-[32px] rounded-lg bg-[var(--bg)] text-[11px] font-bold text-[var(--tx2)] hover:text-[var(--pri-d)] cursor-pointer transition-colors"
           >
             <span>
               {isCompactCard
@@ -532,13 +544,17 @@ export const OrderCardSecondarySection: React.FC<
                       onClick={() => onToggleStepVerified(order.id, step.id)}
                       aria-label={
                         order.status === 'pending_payment'
-                          ? isEn
-                            ? order.isDemoOrder ? 'Confirm demo before simulated verification' : 'Pay to unlock verification'
-                            : order.isDemoOrder ? '演示确认后可模拟核销' : '待支付解锁后可核销'
+                          ? isStaticDemo
+                            ? isEn
+                              ? 'Demo only · verification unavailable'
+                              : '本机演示 · 不支持核销'
+                            : isEn
+                              ? 'Pay to unlock verification'
+                              : '待支付解锁后可核销'
                           : step.verified
                           ? isEn
-                            ? order.isDemoOrder ? 'Undo simulated verification' : 'Mark as unverified'
-                            : order.isDemoOrder ? '撤销演示核销' : '标记为未核销'
+                            ? 'Mark as unverified'
+                            : '标记为未核销'
                           : isEn
                           ? 'Simulate verification'
                           : '模拟核销'
@@ -651,9 +667,7 @@ export const OrderCardSecondarySection: React.FC<
                               animate={{ opacity: 1 }}
                               className="px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
                             >
-                              {isEn
-                                ? order.isDemoOrder ? 'Demo after-sales hold' : 'Frozen · Arbitration'
-                                : order.isDemoOrder ? '演示售后冻结' : '仲裁冻结中'}
+                              {isEn ? 'Frozen · Arbitration' : '仲裁冻结中'}
                             </motion.span>
                           ) : badgeKey === 'refunded' ? (
                             <motion.span
@@ -662,9 +676,7 @@ export const OrderCardSecondarySection: React.FC<
                               animate={{ opacity: 1 }}
                               className="px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap bg-[var(--card)] text-[var(--tx3)]"
                             >
-                              {isEn
-                                ? order.isDemoOrder ? 'Demo voucher void' : 'Refunded'
-                                : order.isDemoOrder ? '演示凭证已作废' : '已退款失效'}
+                              {isEn ? 'Refunded' : '已退款失效'}
                             </motion.span>
                           ) : badgeKey === 'pending-lock' ? (
                             <motion.span
@@ -682,9 +694,13 @@ export const OrderCardSecondarySection: React.FC<
                               }
                               className="px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                             >
-                              {isEn
-                                ? order.isDemoOrder ? 'Demo pending' : 'Pending Pay'
-                                : order.isDemoOrder ? '待确认演示' : '待支付解锁'}
+                              {isStaticDemo
+                                ? isEn
+                                  ? 'Demo only'
+                                  : '本机演示'
+                                : isEn
+                                  ? 'Pending Pay'
+                                  : '待支付解锁'}
                             </motion.span>
                           ) : (
                             <motion.button
@@ -723,9 +739,9 @@ export const OrderCardSecondarySection: React.FC<
                             >
                               {step.verified
                                 ? isEn
-                                  ? order.isDemoOrder ? 'Demo verified' : 'Verified'
-                                  : order.isDemoOrder ? '演示已核销' : '已核销'
-                                : order.isDemoOrder ? `模拟核销 · ${step.code}` : step.code}
+                                  ? 'Verified'
+                                  : '已核销'
+                                : step.code}
                             </motion.button>
                           )}
                         </AnimatePresence>
@@ -737,21 +753,35 @@ export const OrderCardSecondarySection: React.FC<
                       onClick={() => onOpenStepWorkspace(step.id)}
                       aria-label={
                         isEn
-                          ? `Open feature workspace for ${translateStepTitle(step.title, locale)}`
-                          : `打开「${step.title}」功能工作区`
+                          ? `Manage route, timing & concierge for ${translateStepTitle(step.title, locale)}`
+                          : `管理「${step.title}」的路线、时间、礼宾与备忘`
                       }
-                      className="group relative inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded-lg bg-[var(--card)] hover:bg-[var(--pri-xl)]/80 text-[11px] font-bold text-[var(--tx)] whitespace-nowrap cursor-pointer transition-colors"
+                      className={`group relative inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                        conflict
+                          ? 'bg-amber-50 border-amber-200/80 text-amber-900 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:border-amber-700/40 dark:text-amber-200'
+                          : 'bg-[var(--card)] border-[var(--line2)] hover:bg-[var(--pri-xl)]/80 hover:border-[var(--pri)]/30 text-[var(--tx)]'
+                      }`}
                     >
-                      <SlidersHorizontal className="w-3 h-3 text-[var(--pri-d)] shrink-0" />
-                      <span>{isEn ? 'Workspace' : '功能工作区'}</span>
-                      {(conflict || stepMemo) && (
-                        <span
-                          aria-hidden="true"
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            conflict ? 'bg-amber-500' : 'bg-[var(--pri)]'
-                          }`}
-                        />
-                      )}
+                      <SlidersHorizontal
+                        className={`w-3 h-3 shrink-0 ${
+                          conflict
+                            ? 'text-amber-700 dark:text-amber-300'
+                            : 'text-[var(--pri-d)]'
+                        }`}
+                      />
+                      <span>
+                        {conflict
+                          ? isEn
+                            ? 'Fix Time'
+                            : '调期避冲突'
+                          : stepMemo
+                          ? isEn
+                            ? 'Notes & Help'
+                            : '备忘与服务'
+                          : isEn
+                          ? 'Arrange'
+                          : '安排与服务'}
+                      </span>
                       <ChevronRight className="w-3 h-3 text-[var(--tx3)] group-hover:text-[var(--pri-d)] group-hover:translate-x-0.5 transition-transform shrink-0" />
                     </button>
                   </div>
@@ -839,9 +869,9 @@ export const OrderCardSecondarySection: React.FC<
         </div>
       </div>
 
-      {/* 已保存的本机评价草稿展示区 */}
+      {/* 已提交的行程评价展示区 */}
       <AnimatePresence initial={false}>
-        {reviewToDisplay && (
+        {order.review && (
           <motion.div
             key={`review-card-${order.id}`}
             initial={
@@ -857,14 +887,14 @@ export const OrderCardSecondarySection: React.FC<
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-[var(--tx)]">
-                  {isEn ? 'Local review draft · Not published' : '本机评价草稿 · 未发布'}
+                  {isEn ? 'My Trip Review' : '我的度假评价'}
                 </span>
                 <span className="inline-flex items-center gap-0.5 text-amber-500">
                   {[1, 2, 3, 4, 5].map((star) => (
                     <Star
                       key={star}
                       className={`w-3.5 h-3.5 ${
-                        star <= reviewToDisplay.rating
+                        star <= order.review!.rating
                           ? 'fill-amber-400 text-amber-500'
                           : 'text-slate-300'
                       }`}
@@ -872,18 +902,18 @@ export const OrderCardSecondarySection: React.FC<
                   ))}
                 </span>
                 <span className="text-xs font-bold text-amber-700 tabular-nums">
-                  {reviewToDisplay.rating}.0
+                  {order.review.rating}.0
                 </span>
               </div>
 
               <span className="text-[11px] text-[var(--tx3)] tabular-nums">
-                {reviewToDisplay.createdAt}
+                {order.review.createdAt}
               </span>
             </div>
 
-            {reviewToDisplay.tags && reviewToDisplay.tags.length > 0 && (
+            {order.review.tags && order.review.tags.length > 0 && (
               <div className="flex flex-wrap gap-2">
-                {reviewToDisplay.tags.map((tag) => (
+                {order.review.tags.map((tag) => (
                   <span
                     key={tag}
                     className="px-2.5 py-0.5 rounded-md bg-[var(--card)] text-[11px] font-semibold text-[var(--pri-d)] dark:text-[var(--pri)]"
@@ -895,13 +925,8 @@ export const OrderCardSecondarySection: React.FC<
             )}
 
             <p className="text-xs text-[var(--tx)] leading-relaxed">
-              {reviewToDisplay.comment}
+              {order.review.comment}
             </p>
-            {!!reviewToDisplay.attachments?.length && (
-              <p className="text-[10px] font-semibold text-[var(--pri-d)] dark:text-[var(--pri)]">
-                {reviewToDisplay.attachments.length} 个照片/短视频附件已保存在本机，可重新打开评价草稿预览。
-              </p>
-            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -910,7 +935,6 @@ export const OrderCardSecondarySection: React.FC<
       <AnimatePresence initial={false}>
         {isVerificationComplete &&
           !isCancelled &&
-          !order.isDemoOrder &&
           order.status !== 'refunding' &&
           order.status !== 'pending_payment' && (() => {
             const settlement = buildOrderSettlementChain(order);
@@ -1004,17 +1028,11 @@ export const OrderCardSecondarySection: React.FC<
           })()}
       </AnimatePresence>
 
-      {order.isDemoOrder && (
-        <div role="note" className="w-full mt-3 rounded-xl border border-amber-300/70 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-2 text-[10px] leading-relaxed text-amber-950 dark:text-amber-100">
-          本地演示订单 · 未发生真实扣款；房态、最终价格与商家服务尚未确认，凭证仅供预览。
-        </div>
-      )}
-
       {/* 底部状态与操作区 */}
       <div className="pt-3 flex flex-wrap items-center justify-between gap-2 min-w-0">
         <AnimatePresence mode="wait" initial={false}>
           <motion.span
-            key={`${order.status}-${order.paymentStatusUnknown ? 'unknown' : 'clear'}-${isVerificationComplete ? 'done' : 'open'}`}
+            key={`${order.status}-${isVerificationComplete ? 'done' : 'open'}`}
             initial={powerSavingMode ? false : { opacity: 0, y: 3 }}
             animate={{ opacity: 1, y: 0 }}
             exit={powerSavingMode ? { opacity: 0 } : { opacity: 0, y: -3 }}
@@ -1023,52 +1041,36 @@ export const OrderCardSecondarySection: React.FC<
           >
             {order.status === 'pending_payment' ? (
               <span className="font-bold text-amber-800 dark:text-amber-300">
-                {isEn
-                  ? order.isDemoOrder
-                    ? order.paymentStatusUnknown
-                      ? 'Demo payment result unknown · auto-expiry paused'
-                      : `Demo estimate ¥${order.totalPrice.toLocaleString()} · no real inventory held`
-                    : `Pay ¥${order.totalPrice.toLocaleString()} within 15m`
-                  : order.isDemoOrder
-                  ? order.paymentStatusUnknown
-                    ? '本地演练结果未知 · 已暂停自动过期'
-                    : `演示估价 ¥${order.totalPrice.toLocaleString()} · 不占真实库存`
-                  : `待支付 ¥${order.totalPrice.toLocaleString()} · 超时自动释放`}
+                {isStaticDemo
+                  ? isEn
+                    ? 'Demo order · no payment initiated'
+                    : '本机演示 · 未发起支付'
+                  : isEn
+                    ? `Pay ¥${order.totalPrice.toLocaleString()} within 15m`
+                    : `待支付 ¥${order.totalPrice.toLocaleString()} · 超时自动释放`}
               </span>
             ) : order.status === 'refunding' ? (
               <span className="font-bold text-rose-700 dark:text-rose-300">
                 {isEn
-                  ? order.isDemoOrder
-                    ? 'Demo after-sales in progress'
-                    : 'After-sales refund in review'
-                  : order.isDemoOrder
-                  ? `演示售后处理中 · 模拟 ¥${(order.refundRecord?.estimatedRefundAmount ?? order.totalPrice).toLocaleString()}`
+                  ? 'After-sales refund in review'
                   : `售后处理中 · 预退 ¥${(order.refundRecord?.estimatedRefundAmount ?? order.totalPrice).toLocaleString()}`}
               </span>
             ) : order.status === 'refunded' ? (
               <span className="font-bold text-emerald-700 dark:text-emerald-300">
                 {isEn
-                  ? order.isDemoOrder
-                    ? 'Demo after-sales ended · no refund issued'
-                    : 'Refund completed · Credited'
-                  : order.isDemoOrder
-                  ? '演示售后流程已结束 · 未发生实际退款'
+                  ? 'Refund completed · Credited'
                   : `已完成退款 · ¥${(order.refundRecord?.estimatedRefundAmount ?? order.totalPrice).toLocaleString()} 已原路退回`}
               </span>
             ) : isCancelled ? (
               <span className="font-bold text-[var(--tx3)]">
                 {isEn
-                  ? order.isDemoOrder ? 'Demo ended · no transaction' : 'Booking cancelled · Closed'
-                  : order.isDemoOrder ? '本地演示订单已结束 · 未发生真实交易' : '订单已取消关闭 · 锁定权益已释放'}
+                  ? 'Booking cancelled · Closed'
+                  : '订单已取消关闭 · 锁定权益已释放'}
               </span>
-            ) : isVerificationComplete && !order.isDemoOrder ? (
+            ) : isVerificationComplete ? (
               <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {isEn ? 'All Services Verified' : '全部服务已核销'}
-              </span>
-            ) : order.isDemoOrder ? (
-              <span className="font-bold text-amber-800 dark:text-amber-300">
-                演示金额 ¥{order.totalPrice.toLocaleString()} · 未发生真实交易
               </span>
             ) : isEn ? (
               'Free refund & itemized proration supported'
@@ -1079,34 +1081,37 @@ export const OrderCardSecondarySection: React.FC<
         </AnimatePresence>
 
         {order.status === 'pending_payment' ? (
-          order.isDemoOrder && order.paymentStatusUnknown ? (
-            <button
-              type="button"
-              onClick={() => onOpenPayModal?.()}
-              className="px-4 py-1.5 rounded-full text-xs font-bold text-white cursor-pointer min-h-[36px] shadow-xs active:scale-95 transition-transform"
-              style={{ backgroundColor: 'var(--acc)' }}
-            >
-              {isEn ? 'Review recovery options' : '查看未知状态恢复选项'}
-            </button>
-          ) : confirmCancelId === order.id ? (
+          confirmCancelId === order.id ? (
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 dark:text-amber-300">
                 <ShieldAlert className="w-3.5 h-3.5" />
-                {order.isDemoOrder ? (isEn ? 'End demo?' : '结束本地演示？') : isEn ? 'Cancel & release?' : '取消待付并释券？'}
+                {isStaticDemo
+                  ? isEn
+                    ? 'Remove demo order?'
+                    : '移除本机演示订单？'
+                  : isEn
+                    ? 'Cancel & release?'
+                    : '取消待付并释券？'}
               </span>
               <button
                 type="button"
                 onClick={onCancelOrder}
                 className="px-3 py-1 rounded-md text-[11px] font-bold text-white bg-rose-600 cursor-pointer"
               >
-                {order.isDemoOrder ? (isEn ? 'End demo' : '确认结束演示') : isEn ? 'Confirm' : '确认'}
+                {isEn ? 'Confirm' : '确认'}
               </button>
               <button
                 type="button"
                 onClick={() => onSetConfirmCancelId(null)}
                 className="px-3 py-1 rounded-md text-[11px] font-bold bg-[var(--bg)] text-[var(--tx2)] cursor-pointer"
               >
-                {order.isDemoOrder ? (isEn ? 'Back' : '返回演示') : isEn ? 'Keep' : '继续支付'}
+                {isStaticDemo
+                  ? isEn
+                    ? 'Keep demo record'
+                    : '保留演示记录'
+                  : isEn
+                    ? 'Keep'
+                    : '继续支付'}
               </button>
             </div>
           ) : (
@@ -1118,7 +1123,7 @@ export const OrderCardSecondarySection: React.FC<
                   className="px-4 py-1.5 rounded-full text-xs font-bold text-white cursor-pointer min-h-[36px] shadow-xs active:scale-95 transition-transform"
                   style={{ backgroundColor: 'var(--acc)' }}
                 >
-                  {isEn ? 'Preview Checkout' : order.isDemoOrder ? '查看费用演示' : '立即支付'}
+                  {isEn ? 'Pay Now' : '立即支付'}
                 </button>
               )}
               <button
@@ -1126,7 +1131,13 @@ export const OrderCardSecondarySection: React.FC<
                 onClick={() => onSetConfirmCancelId(order.id)}
                 className="text-[11px] font-semibold text-[var(--tx2)] underline cursor-pointer"
               >
-                {order.isDemoOrder ? (isEn ? 'End demo' : '结束演示订单') : isEn ? 'Cancel' : '取消待付'}
+                {isStaticDemo
+                  ? isEn
+                    ? 'Remove demo record'
+                    : '移除演示记录'
+                  : isEn
+                    ? 'Cancel'
+                    : '取消待付'}
               </button>
             </div>
           )
@@ -1142,18 +1153,12 @@ export const OrderCardSecondarySection: React.FC<
           >
             {order.status === 'refunding'
               ? order.refundRecord?.stage === 'processing'
-                ? order.isDemoOrder
-                  ? isEn ? 'Demo progress' : '演示状态推进中'
-                  : isEn
+                ? isEn
                   ? 'Track Payout'
                   : '打款清算中'
-                : order.isDemoOrder
-                ? isEn ? 'Demo after-sales progress' : '演示售后进度'
                 : isEn
                 ? 'Track / Withdraw'
                 : '退款进度 / 撤回'
-              : order.isDemoOrder
-              ? isEn ? 'Demo after-sales record' : '查看演示售后记录'
               : isEn
               ? 'Refund Receipt'
               : '查看退款明细'}
@@ -1164,7 +1169,7 @@ export const OrderCardSecondarySection: React.FC<
           </span>
         ) : isVerificationComplete ? (
           <div className="flex items-center gap-2">
-            {onOpenInvoiceModal && !order.isDemoOrder && getOrderInvoiceableInfo(order).eligible && (
+            {onOpenInvoiceModal && getOrderInvoiceableInfo(order).eligible && (
               <button
                 type="button"
                 onClick={onOpenInvoiceModal}
@@ -1188,17 +1193,17 @@ export const OrderCardSecondarySection: React.FC<
                 onClick={onOpenRefundModal}
                 className="text-[11px] font-semibold text-[var(--tx3)] underline cursor-pointer"
               >
-                {order.isDemoOrder ? (isEn ? 'Demo after-sales' : '售后流程演示') : isEn ? 'Dispute' : '售后申诉'}
+                {isEn ? 'Dispute' : '售后申诉'}
               </button>
             )}
-            {order.status === 'completed' && (hasLocalReviewDraft ? (
+            {order.review ? (
               <button
                 type="button"
                 onClick={onOpenReviewModal}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-bold bg-[var(--bg)] text-[var(--pri-d)] dark:text-[var(--pri)] cursor-pointer min-h-[36px]"
               >
                 <Star className="w-3.5 h-3.5 text-amber-500" />
-                <span>{isEn ? 'Continue Local Draft' : '继续编辑本机草稿'}</span>
+                <span>{isEn ? 'Edit Review' : '修改评价'}</span>
               </button>
             ) : (
               <button
@@ -1208,13 +1213,13 @@ export const OrderCardSecondarySection: React.FC<
                 style={{ backgroundColor: 'var(--pri-d)' }}
               >
                 <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-                <span>{isEn ? 'Write Local Draft' : '写体验草稿'}</span>
+                <span>{isEn ? 'Review' : '评价'}</span>
               </button>
-            ))}
+            )}
           </div>
         ) : (onOpenRefundModal || onOpenInvoiceModal) ? (
           <div className="flex items-center gap-3">
-            {onOpenInvoiceModal && !order.isDemoOrder && getOrderInvoiceableInfo(order).eligible && (
+            {onOpenInvoiceModal && getOrderInvoiceableInfo(order).eligible && (
               <button
                 type="button"
                 onClick={onOpenInvoiceModal}
@@ -1238,7 +1243,7 @@ export const OrderCardSecondarySection: React.FC<
                 onClick={onOpenRefundModal}
                 className="text-[11px] font-semibold text-[var(--tx2)] underline cursor-pointer"
               >
-                {order.isDemoOrder ? (isEn ? 'Demo after-sales' : '售后流程演示') : isEn ? 'Refund / Dispute' : '退订 / 售后'}
+                {isEn ? 'Refund / Dispute' : '退订 / 售后'}
               </button>
             )}
           </div>
@@ -1246,14 +1251,14 @@ export const OrderCardSecondarySection: React.FC<
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800">
               <ShieldAlert className="w-3.5 h-3.5" />
-              {order.isDemoOrder ? (isEn ? 'Cancel demo?' : '确认结束演示订单？') : isEn ? 'Cancel trip?' : '确认退订？'}
+              {isEn ? 'Cancel trip?' : '确认退订？'}
             </span>
             <button
               type="button"
               onClick={onCancelOrder}
               className="px-3 py-1 rounded-md text-[11px] font-bold text-white bg-red-700 cursor-pointer"
             >
-              {order.isDemoOrder ? (isEn ? 'End demo' : '确认结束演示') : isEn ? 'Confirm' : '确认'}
+              {isEn ? 'Confirm' : '确认'}
             </button>
             <button
               type="button"
@@ -1269,10 +1274,22 @@ export const OrderCardSecondarySection: React.FC<
             onClick={() => onSetConfirmCancelId(order.id)}
             className="text-[11px] font-semibold text-[var(--tx2)] underline cursor-pointer"
           >
-            {order.isDemoOrder ? (isEn ? 'Cancel demo booking' : '申请结束演示订单') : isEn ? 'Cancel Booking' : '申请退订'}
+            {isEn ? 'Cancel Booking' : '申请退订'}
           </button>
         )}
       </div>
+
+      <AnimatePresence>
+        {guideOpen && (
+          <VerificationGuideModal
+            order={order}
+            locale={locale}
+            powerSavingMode={powerSavingMode}
+            onOpenQrModal={onOpenQrModal ? () => onOpenQrModal() : undefined}
+            onClose={() => setGuideOpen(false)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };

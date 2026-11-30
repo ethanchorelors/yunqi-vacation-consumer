@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
@@ -10,9 +10,9 @@ import {
   ChevronRight,
   Clock,
   Coins,
-  Maximize2,
   Luggage,
   MapPin,
+  Play,
   Plus,
   ShieldCheck,
   Sparkles,
@@ -21,18 +21,39 @@ import {
   UserCheck,
   Users,
   X,
+  ZoomIn,
 } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import {
+  animate,
+  AnimatePresence,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform,
+} from 'motion/react';
 import {
   APPLE_DURATION,
   APPLE_EASE,
   APPLE_SPRING_SHEET,
   APPLE_SPRING_SNAPPY,
 } from '../utils/motionPrimitives';
-import { AnimatedNumber, ExpandableCollapse } from './MotionPrimitives';
+import {
+  AnimatedNumber,
+  ExpandableCollapse,
+  MotionDialog,
+  SegmentedSlidePill,
+} from './MotionPrimitives';
 import { resolveButlerForContext } from '../data/butlerData';
+import {
+  getPackageLiveSummary,
+  loadDirectPackageReviews,
+  PackageReviewItem,
+  REVIEWS_UPDATED_EVENT,
+} from '../data/packageReviewsData';
 import { THEME_LIBRARY } from '../data/resortData';
-import { getPackageGallery, getResortCover } from '../data/resortImagery';
+import { getPackageGallery } from '../data/resortImagery';
 import {
   calculateCouponDiscount,
   findBestAvailableCoupon,
@@ -59,14 +80,16 @@ import {
   ThemeKey,
   TravelerProfile,
 } from '../types/resort';
+import { ThemeArtwork } from './ThemeArtwork';
 import { CouponModule } from './CouponModule';
 import { PreTripPrepHub } from './PreTripPrepHub';
 import {
   PackageServiceDrawer,
   PackageServiceRow,
 } from './PackageServiceDrawer';
-import { ExperienceReviewSamples } from './ExperienceReviewSamples';
-import { buildPackageLocalGuide } from '../utils/localVacationGuide';
+import { PackageReviewsSection } from './PackageReviewsSection';
+import { ProductMediaViewerModal } from './ProductMediaViewerModal';
+import { isStaticDemo } from '../utils/staticDemo';
 
 interface ProductDetailModalProps {
   pkg: PackageItem;
@@ -75,6 +98,7 @@ interface ProductDetailModalProps {
   favoriteCount?: number;
   initialCheckInDate?: string;
   initialGuests?: string;
+  initialTab?: 'details' | 'reviews';
   bookedOrder?: BookingOrder;
   bookings?: BookingOrder[];
   coupons?: CouponItem[];
@@ -87,6 +111,8 @@ interface ProductDetailModalProps {
   onClaimCouponCode?: (code: string) => boolean;
   onAddTraveler?: (traveler: TravelerProfile) => void;
   onOpenButlerModal?: (pkg: PackageItem) => void;
+  onOpenOrderReview?: (orderId: string) => void;
+  onSyncDirectReview?: (review: PackageReviewItem) => void;
   onNotify?: (msg: string, tone?: 'default' | 'warning') => void;
   onBook: (
     pkg: PackageItem,
@@ -144,6 +170,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   favoriteCount,
   initialCheckInDate,
   initialGuests,
+  initialTab = 'details',
   bookedOrder,
   bookings = [],
   coupons = [],
@@ -156,6 +183,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onClaimCouponCode,
   onAddTraveler,
   onOpenButlerModal,
+  onOpenOrderReview,
+  onSyncDirectReview,
   onNotify,
   onBook,
   onClose,
@@ -179,10 +208,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     const matchedIdx = GUEST_OPTIONS.findIndex(
       (opt) => opt.label === preferredGuestLabel
     );
-    return matchedIdx >= 0 ? matchedIdx : 0;
+    if (matchedIdx >= 0) return matchedIdx;
+    if (/儿童|孩子|亲子/.test(preferredGuestLabel)) return 1;
+    const adultCount = Number(/(\d+)\s*(?:位)?成人/.exec(preferredGuestLabel)?.[1] ?? 0);
+    return adultCount >= 3 ? 2 : 0;
   });
   const [packingExpanded, setPackingExpanded] = useState(false);
-  const [localGuideExpanded, setLocalGuideExpanded] = useState(false);
+  const [bookingReviewOpen, setBookingReviewOpen] = useState(false);
   const [couponPickerOpen, setCouponPickerOpen] = useState(false);
   const [selectedCouponId, setSelectedCouponId] = useState<string | null | 'auto'>(
     () => preferredCouponId || 'auto'
@@ -197,19 +229,169 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [quickTrvIdNo, setQuickTrvIdNo] = useState('');
   const [quickTrvPhone, setQuickTrvPhone] = useState('');
   const [activeService, setActiveService] = useState<ServiceItem | null>(null);
-  const [activeGalleryIndex, setActiveGalleryIndex] = useState(0);
-  const [galleryViewerOpen, setGalleryViewerOpen] = useState(false);
+  const [detailTab, setDetailTab] = useState<'details' | 'reviews'>(initialTab);
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  const [carouselWidth, setCarouselWidth] = useState(0);
+  const [mediaViewerState, setMediaViewerState] = useState<{
+    mode: 'photo' | 'reel';
+    index: number;
+    initialZoom?: number;
+  } | null>(null);
+  const [directReviews, setDirectReviews] = useState<PackageReviewItem[]>(
+    () => loadDirectPackageReviews()
+  );
+  useEffect(() => {
+    const refresh = () => setDirectReviews(loadDirectPackageReviews());
+    window.addEventListener(REVIEWS_UPDATED_EVENT, refresh);
+    return () => window.removeEventListener(REVIEWS_UPDATED_EVENT, refresh);
+  }, []);
+  useEffect(() => {
+    setDetailTab(initialTab);
+  }, [pkg.id, initialTab]);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
+  const thumbnailRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const hasMountedPhotoRef = useRef(false);
+  const safePhotoIdxRef = useRef(0);
+  const didDragPhotoRef = useRef(false);
+  const heroPinchRef = useRef<{ startDist: number; currentScale: number } | null>(null);
+  const trackAnimationRef = useRef<ReturnType<typeof animate> | null>(null);
   const todayYmd = useMemo(() => addDaysYmdLocal(new Date(), 0), []);
 
-  const meta = THEME_LIBRARY[pkg.theme];
+  const trackX = useMotionValue(0);
+  const swipeContainerScale = useMotionValue(1);
+
+  const { scrollY } = useScroll({ container: scrollContainerRef });
+  const rawParallaxY = useTransform(scrollY, [0, 260], [0, -20]);
+  const rawParallaxScale = useTransform(scrollY, [0, 260], [1, 1.085]);
+  const parallaxY = useSpring(rawParallaxY, {
+    stiffness: 280,
+    damping: 32,
+    mass: 0.65,
+  });
+  const parallaxScale = useSpring(rawParallaxScale, {
+    stiffness: 280,
+    damping: 32,
+    mass: 0.65,
+  });
+
   const galleryPhotos = useMemo(() => getPackageGallery(pkg), [pkg]);
-  const activeGalleryPhoto = galleryPhotos[activeGalleryIndex] ?? galleryPhotos[0];
+  const safePhotoIdx =
+    galleryPhotos.length > 0 ? activePhotoIdx % galleryPhotos.length : 0;
+  const activePhoto = galleryPhotos[safePhotoIdx];
+  safePhotoIdxRef.current = safePhotoIdx;
+
+  useLayoutEffect(() => {
+    const el = carouselRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      const nextWidth = el.clientWidth;
+      if (nextWidth > 0) {
+        setCarouselWidth(nextWidth);
+      }
+    };
+    syncWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', syncWidth);
+    return () => window.removeEventListener('resize', syncWidth);
+  }, []);
+
+  useEffect(() => {
+    if (carouselWidth <= 0) return;
+    trackAnimationRef.current?.stop();
+    trackX.set(-safePhotoIdxRef.current * carouselWidth);
+  }, [carouselWidth, trackX]);
+
+  useEffect(() => {
+    setActivePhotoIdx(0);
+    safePhotoIdxRef.current = 0;
+    setMediaViewerState(null);
+    hasMountedPhotoRef.current = false;
+    trackAnimationRef.current?.stop();
+    trackX.set(0);
+    swipeContainerScale.set(1);
+  }, [pkg.id, trackX, swipeContainerScale]);
+
+  const handleSyncViewerIndex = useCallback(
+    (idx: number) => {
+      setActivePhotoIdx(idx);
+      safePhotoIdxRef.current = idx;
+      const width = carouselWidth || carouselRef.current?.clientWidth || 0;
+      if (width > 0) {
+        trackAnimationRef.current?.stop();
+        trackX.set(-idx * width);
+      }
+    },
+    [carouselWidth, trackX]
+  );
+
+  useEffect(() => {
+    if (!hasMountedPhotoRef.current) {
+      hasMountedPhotoRef.current = true;
+      return;
+    }
+    thumbnailRefs.current[safePhotoIdx]?.scrollIntoView({
+      behavior: shouldReduceMotion ? 'auto' : 'smooth',
+      inline: 'nearest',
+      block: 'nearest',
+    });
+  }, [safePhotoIdx, shouldReduceMotion]);
+
+  const snapTrackToIndex = (targetIdx: number, pulseScale = false) => {
+    const width = carouselWidth || carouselRef.current?.clientWidth || 0;
+    trackAnimationRef.current?.stop();
+    if (shouldReduceMotion || width <= 0) {
+      trackX.set(-targetIdx * width);
+      swipeContainerScale.set(1);
+      return;
+    }
+    trackAnimationRef.current = animate(
+      trackX,
+      -targetIdx * width,
+      APPLE_SPRING_SNAPPY
+    );
+    if (pulseScale) {
+      swipeContainerScale.set(1.028);
+    }
+    animate(swipeContainerScale, 1, APPLE_SPRING_SNAPPY);
+  };
+
+  const goToPhoto = (nextIdx: number) => {
+    const total = galleryPhotos.length;
+    if (total <= 1) return;
+    const normalized = ((nextIdx % total) + total) % total;
+    setActivePhotoIdx(normalized);
+    safePhotoIdxRef.current = normalized;
+    snapTrackToIndex(normalized, true);
+  };
+
+  const liveRatingSummary = useMemo(
+    () => getPackageLiveSummary(pkg, bookings, directReviews),
+    [pkg, bookings, directReviews]
+  );
+  const tabReviewCount = liveRatingSummary.totalReviews;
+
+  const switchDetailTab = (nextTab: 'details' | 'reviews') => {
+    setDetailTab(nextTab);
+    requestAnimationFrame(() => {
+      scrollContainerRef.current?.scrollTo({
+        top: 0,
+        behavior: shouldReduceMotion ? 'auto' : 'smooth',
+      });
+    });
+  };
+
+  const openReviewsTab = () => {
+    switchDetailTab('reviews');
+  };
+
+  const meta = THEME_LIBRARY[pkg.theme];
   const selectedGuest = GUEST_OPTIONS[guestIdx];
   const requiredTravelerCount = getRequiredTravelerCount(selectedGuest.label);
-  const localGuide = useMemo(
-    () => buildPackageLocalGuide(pkg, checkInDate, selectedGuest.label),
-    [pkg, checkInDate, selectedGuest.label]
-  );
   const resolvedSelectedTravelers = useMemo(() => {
     const validSelected = travelers.filter((t) =>
       selectedTravelerIds.includes(t.id)
@@ -356,6 +538,25 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   );
   const finalPrice = checkoutPricing.snapshot.finalPayable;
   const totalSavings = checkoutPricing.totalSavings;
+  const submitBooking = () => {
+    setBookingReviewOpen(false);
+    onBook(
+      pkg,
+      checkInDate,
+      selectedGuest.label,
+      checkoutPricing,
+      activeCouponEval
+        ? {
+            id: activeCouponEval.coupon.id,
+            title: activeCouponEval.coupon.title,
+            discount: activeCouponEval.discount,
+          }
+        : undefined,
+      resolvedSelectedTravelers.length > 0
+        ? buildTravelerSnapshots(resolvedSelectedTravelers)
+        : undefined
+    );
+  };
   const availableCoupons = coupons.filter(
     (c) => c.status === 'available' && !getCouponExpiryInfo(c).isExpired
   );
@@ -405,23 +606,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   }, [guestIdx, pkg, checkInDate, coupons, couponDiscount]);
 
   useEffect(() => {
-    setActiveGalleryIndex(0);
-    setGalleryViewerOpen(false);
-  }, [pkg.id]);
-
-  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (galleryViewerOpen && e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setGalleryViewerOpen(false);
-        return;
-      }
-      if (galleryViewerOpen && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
-        setActiveGalleryIndex((current) => (current + (e.key === 'ArrowRight' ? 1 : -1) + galleryPhotos.length) % galleryPhotos.length);
-        return;
-      }
       if (e.key !== 'Escape') return;
+      if (mediaViewerState) {
+        setMediaViewerState(null);
+        return;
+      }
       if (couponPickerOpen) {
         setCouponPickerOpen(false);
         return;
@@ -430,9 +620,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         onClose();
       }
     };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [couponPickerOpen, activeService, galleryViewerOpen, galleryPhotos.length, onClose]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mediaViewerState, couponPickerOpen, activeService, onClose]);
 
   return (
     <motion.div
@@ -440,7 +630,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: shouldReduceMotion ? 0.1 : APPLE_DURATION.backdrop, ease: APPLE_EASE }}
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end justify-center lg:items-center"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end justify-center"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pdp-title"
@@ -461,86 +651,452 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         }
         transition={shouldReduceMotion ? { duration: 0.12 } : APPLE_SPRING_SHEET}
         onClick={(e) => e.stopPropagation()}
-        className="relative bg-[var(--card)] w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[1100px] xl:max-w-[1180px] max-h-[90vh] rounded-t-3xl lg:rounded-3xl overflow-hidden flex flex-col shadow-2xl will-change-transform"
+        className="relative bg-[var(--card)] w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[640px] max-h-[90vh] rounded-t-3xl overflow-hidden flex flex-col shadow-2xl will-change-transform"
       >
-        {/* 可切换的套餐场景主图 */}
-        <div className="relative h-48 lg:h-56 shrink-0">
-          <button type="button" onClick={() => setGalleryViewerOpen(true)} aria-label="放大查看当前场景示意图" className="absolute inset-0 z-0 overflow-hidden bg-black p-0 text-left cursor-zoom-in">
-            <img src={activeGalleryPhoto?.src ?? getResortCover(pkg.theme)} alt={activeGalleryPhoto?.alt ?? `${pkg.destination}目的地氛围示意图`} className="w-full h-full object-cover" />
-          </button>
-          <div className="absolute inset-0 z-[1] pointer-events-none bg-gradient-to-t from-black/80 via-black/30 to-black/15" />
+        {/* 顶部手势滑动图片轮播 Carousel 容器（含视差滚动、手势微缩放反馈与右下角计数徽章） */}
+        <div
+          ref={carouselRef}
+          role="region"
+          aria-roledescription="carousel"
+          aria-label={`${pkg.title} 实景图片轮播，共 ${galleryPhotos.length} 张`}
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (galleryPhotos.length <= 1) return;
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              goToPhoto(safePhotoIdx - 1);
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              goToPhoto(safePhotoIdx + 1);
+            }
+          }}
+          onTouchStart={(e) => {
+            if (e.touches.length === 2) {
+              const t0 = e.touches[0];
+              const t1 = e.touches[1];
+              const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+              heroPinchRef.current = { startDist: Math.max(1, dist), currentScale: 1 };
+              didDragPhotoRef.current = true;
+            }
+          }}
+          onTouchMove={(e) => {
+            const pinch = heroPinchRef.current;
+            if (!pinch || e.touches.length < 2) return;
+            const t0 = e.touches[0];
+            const t1 = e.touches[1];
+            const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+            const nextScale = Math.min(2.2, Math.max(1, dist / pinch.startDist));
+            pinch.currentScale = nextScale;
+            if (!shouldReduceMotion) {
+              swipeContainerScale.set(nextScale);
+            }
+          }}
+          onTouchEnd={(e) => {
+            const pinch = heroPinchRef.current;
+            if (!pinch || e.touches.length >= 2) return;
+            const finalScale = pinch.currentScale;
+            heroPinchRef.current = null;
+            if (!shouldReduceMotion) {
+              animate(swipeContainerScale, 1, APPLE_SPRING_SNAPPY);
+            } else {
+              swipeContainerScale.set(1);
+            }
+            if (finalScale > 1.24) {
+              setMediaViewerState({
+                mode: 'photo',
+                index: safePhotoIdx,
+                initialZoom: Math.min(3, Math.max(1.8, Number(finalScale.toFixed(1)))),
+              });
+            }
+            requestAnimationFrame(() => {
+              didDragPhotoRef.current = false;
+            });
+          }}
+          onTouchCancel={() => {
+            heroPinchRef.current = null;
+            swipeContainerScale.set(1);
+          }}
+          className="group relative h-56 sm:h-64 shrink-0 overflow-hidden bg-[#16171a] select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        >
+          <motion.div
+            style={
+              shouldReduceMotion
+                ? undefined
+                : { y: parallaxY, scale: parallaxScale }
+            }
+            className="absolute inset-0 will-change-transform"
+          >
+            <motion.div
+              style={
+                shouldReduceMotion
+                  ? undefined
+                  : { scale: swipeContainerScale }
+              }
+              className="w-full h-full will-change-transform"
+            >
+              <motion.div
+                style={{ x: trackX }}
+                drag={galleryPhotos.length > 1 ? 'x' : false}
+                dragConstraints={{
+                  left:
+                    -Math.max(0, galleryPhotos.length - 1) *
+                    (carouselWidth || 390),
+                  right: 0,
+                }}
+                dragElastic={shouldReduceMotion ? 0.04 : 0.18}
+                dragMomentum={false}
+                dragDirectionLock
+                onDragStart={() => {
+                  didDragPhotoRef.current = false;
+                  trackAnimationRef.current?.stop();
+                }}
+                onDrag={(_, info) => {
+                  if (Math.abs(info.offset.x) > 8) {
+                    didDragPhotoRef.current = true;
+                  }
+                  if (shouldReduceMotion) return;
+                  const progress = Math.min(1, Math.abs(info.offset.x) / 140);
+                  swipeContainerScale.set(1 + progress * 0.036);
+                }}
+                onDragEnd={(_, info) => {
+                  const width =
+                    carouselWidth || carouselRef.current?.clientWidth || 360;
+                  const threshold = Math.max(36, width * 0.16);
+                  let targetIdx = safePhotoIdx;
+                  if (
+                    info.offset.x < -threshold ||
+                    info.velocity.x < -380
+                  ) {
+                    targetIdx = Math.min(
+                      galleryPhotos.length - 1,
+                      safePhotoIdx + 1
+                    );
+                  } else if (
+                    info.offset.x > threshold ||
+                    info.velocity.x > 380
+                  ) {
+                    targetIdx = Math.max(0, safePhotoIdx - 1);
+                  }
+                  setActivePhotoIdx(targetIdx);
+                  safePhotoIdxRef.current = targetIdx;
+                  snapTrackToIndex(targetIdx, false);
+                  requestAnimationFrame(() => {
+                    didDragPhotoRef.current = false;
+                  });
+                }}
+                className={`flex w-full h-full touch-pan-y will-change-transform ${
+                  galleryPhotos.length > 1
+                    ? 'cursor-grab active:cursor-grabbing'
+                    : 'cursor-zoom-in'
+                }`}
+              >
+                {galleryPhotos.map((photo, idx) => (
+                  <div
+                    key={`${pkg.id}-${photo.src}-${idx}`}
+                    aria-hidden={idx !== safePhotoIdx}
+                    onClick={() => {
+                      if (didDragPhotoRef.current) return;
+                      setMediaViewerState({ mode: 'photo', index: idx });
+                    }}
+                    className="w-full basis-full h-full shrink-0 relative overflow-hidden"
+                  >
+                    <ThemeArtwork
+                      theme={pkg.theme}
+                      gradient={pkg.gradient}
+                      photoSrc={photo.src}
+                      alt={photo.alt || `${pkg.destination}目的地风光`}
+                      eager={Math.abs(idx - safePhotoIdx) <= 1 || idx === 0}
+                      showLoadingIndicator
+                      reduceMotion={shouldReduceMotion}
+                      className="w-full h-full pointer-events-none"
+                    />
+                  </div>
+                ))}
+              </motion.div>
+            </motion.div>
+          </motion.div>
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/28 to-black/20" />
 
           {/* 底部抽屉抓手 */}
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full bg-white/60" />
+          <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full bg-white/60 z-10" />
 
-          <div className="absolute top-4 left-3.5 right-3.5 z-10 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/40 backdrop-blur-sm text-white text-[11px] font-semibold">
+          <div className="absolute top-2.5 left-3.5 right-2.5 flex items-center justify-between z-10 pointer-events-none">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm text-white text-[11px] font-medium whitespace-nowrap shrink-0">
               <span
-                className="w-2 h-2 rounded-full border border-white/80"
+                className="w-2 h-2 rounded-full border border-white/80 shrink-0"
                 style={{ backgroundColor: meta.swatch }}
               />
-              <span>平台预设 · {meta.name}主题</span>
+              <span>{meta.name}主题</span>
             </span>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-0.5 pointer-events-auto">
+              <button
+                type="button"
+                onClick={() =>
+                  setMediaViewerState({ mode: 'reel', index: safePhotoIdx })
+                }
+                aria-label="播放实景影集短片"
+                className="min-h-[44px] px-1 flex items-center justify-center cursor-pointer"
+              >
+                <span className="h-9 px-2.5 rounded-full bg-black/50 hover:bg-black/68 backdrop-blur-md border border-white/15 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shadow-sm transition-colors">
+                  <Play className="w-3 h-3 fill-current shrink-0" strokeWidth={1.5} />
+                  <span>实景</span>
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={(e) =>
                   onToggleSave(pkg.id, e.currentTarget.getBoundingClientRect())
                 }
                 aria-label={isSaved ? '取消收藏' : '收藏套餐'}
-                className="w-9 h-9 rounded-full bg-white/95 text-[var(--tx)] flex items-center justify-center cursor-pointer shadow-sm"
+                className="w-11 h-11 flex items-center justify-center cursor-pointer"
               >
-                <Bookmark
-                  className={`w-4 h-4 ${
-                    isSaved ? 'fill-current text-[var(--acc)]' : 'text-[var(--tx2)]'
-                  }`}
-                />
+                <span className="w-9 h-9 rounded-full bg-white/95 text-[var(--tx)] flex items-center justify-center shadow-sm">
+                  <Bookmark
+                    className={`w-[18px] h-[18px] ${
+                      isSaved ? 'fill-current text-[var(--acc)]' : 'text-[var(--tx2)]'
+                    }`}
+                    strokeWidth={1.5}
+                  />
+                </span>
               </button>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="关闭详情"
-                className="w-9 h-9 rounded-full bg-white/95 text-[var(--tx)] flex items-center justify-center cursor-pointer shadow-sm"
+                className="w-11 h-11 flex items-center justify-center cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <span className="w-9 h-9 rounded-full bg-white/95 text-[var(--tx)] flex items-center justify-center shadow-sm">
+                  <X className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                </span>
               </button>
             </div>
           </div>
 
-          <div className="absolute inset-x-0 bottom-0 z-10 p-4 text-white">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-white/90 font-semibold">
-              <MapPin className="w-3 h-3" />
-              <span>{pkg.destination}</span>
-              <span>·</span>
-              <span>{pkg.duration}</span>
-              <span>·</span>
-              <span className="inline-flex items-center gap-1 tabular-nums">
-                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                <span>示例评分 {pkg.rating.toFixed(1)}</span>
-              </span>
-              {typeof favoriteCount === 'number' && (
-                <>
-                  <span>·</span>
-                  <span className="inline-flex items-center gap-0.5 tabular-nums text-amber-200">
-                    <Bookmark className="w-3 h-3 fill-current" />
-                    <span>{favoriteCount} 收藏热度</span>
+          {galleryPhotos.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goToPhoto(safePhotoIdx - 1);
+                }}
+                aria-label="上一张实景图"
+                className="absolute left-1.5 top-1/2 -translate-y-1/2 z-10 w-11 h-11 flex items-center justify-center cursor-pointer transition-opacity sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+              >
+                <span className="w-8 h-8 rounded-full bg-black/45 backdrop-blur-sm text-white flex items-center justify-center">
+                  <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goToPhoto(safePhotoIdx + 1);
+                }}
+                aria-label="下一张实景图"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 z-10 w-11 h-11 flex items-center justify-center cursor-pointer transition-opacity sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+              >
+                <span className="w-8 h-8 rounded-full bg-black/45 backdrop-blur-sm text-white flex items-center justify-center">
+                  <ChevronRight className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                </span>
+              </button>
+            </>
+          )}
+
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3.5 sm:p-4 text-white z-10 flex items-end justify-between gap-2.5">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-white/90 font-medium">
+                <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                <span>{pkg.destination}</span>
+                <span>·</span>
+                <span>{pkg.duration}</span>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={openReviewsTab}
+                  title="点击打开住客评价与图文好评面板"
+                  aria-label={`查看 ${liveRatingSummary.averageRating.toFixed(1)} 分 ${tabReviewCount} 条评价`}
+                  className="pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/15 hover:bg-white/25 transition-colors tabular-nums cursor-pointer"
+                >
+                  <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                  <span>
+                    {liveRatingSummary.averageRating.toFixed(1)} ({tabReviewCount}) · {pkg.recommendRate}% 推荐
                   </span>
-                </>
-              )}
+                  <ChevronRight className="w-3 h-3 opacity-85" />
+                </button>
+                {typeof favoriteCount === 'number' && (
+                  <>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-0.5 tabular-nums text-amber-200">
+                      <Bookmark className="w-3 h-3 fill-current" />
+                      <span>{favoriteCount}</span>
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <h2
+                id="pdp-title"
+                className="font-editorial text-[19px] sm:text-[20px] font-bold leading-snug text-balance"
+              >
+                {pkg.title}
+              </h2>
             </div>
-            <h2 id="pdp-title" className="mt-1 font-editorial text-xl font-bold">
-              {pkg.title}
-            </h2>
+
+            {galleryPhotos.length > 1 && activePhoto && (
+              <div className="shrink-0 flex flex-col items-end gap-1.5 pb-0.5 pointer-events-auto">
+                <div
+                  aria-hidden="true"
+                  className="flex items-center gap-1 px-1"
+                >
+                  {galleryPhotos.map((photo, idx) => (
+                    <span
+                      key={`${photo.src}-dot-${idx}`}
+                      className={`h-1 rounded-full transition-all duration-200 ${
+                        idx === safePhotoIdx
+                          ? 'w-3.5 bg-white'
+                          : 'w-1 bg-white/45'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMediaViewerState({
+                      mode: 'photo',
+                      index: safePhotoIdx,
+                      initialZoom: 2,
+                    })
+                  }
+                  aria-live="polite"
+                  aria-label={`点击放大查看第 ${safePhotoIdx + 1} 张细节，共 ${galleryPhotos.length} 张`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/75 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white tabular-nums shadow-xs whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <ZoomIn className="w-3 h-3 text-white/90 shrink-0" strokeWidth={1.7} />
+                  <span className="text-white/85 font-medium">
+                    {safePhotoIdx === 0 ? '点图放大' : activePhoto.caption}
+                  </span>
+                  <span aria-hidden="true" className="text-white/35">
+                    ·
+                  </span>
+                  <span className="font-bold">
+                    {safePhotoIdx + 1}/{galleryPhotos.length}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
-          <span className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-1 text-[9px] font-bold text-white backdrop-blur-sm">
-            <Maximize2 className="h-3 w-3" /> 示意图 · {activeGalleryIndex + 1}/{galleryPhotos.length}
-          </span>
+        </div>
+
+        {/* 多图实景缩略图条（点击快速切换风物、住宿、餐食、体验视角） */}
+        {galleryPhotos.length > 1 && (
+          <div
+            role="tablist"
+            aria-label="切换套餐实景图片"
+            className="px-4 pt-2.5 pb-1 bg-[var(--card)] flex items-center gap-2 overflow-x-auto no-scrollbar scroll-px-4 shrink-0"
+          >
+            {galleryPhotos.map((photo, idx) => {
+              const selected = idx === safePhotoIdx;
+              return (
+                <button
+                  key={`${photo.src}-${idx}`}
+                  ref={(el) => {
+                    thumbnailRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-label={`${photo.caption}（第 ${idx + 1} 张）`}
+                  onClick={() => goToPhoto(idx)}
+                  className={`relative shrink-0 min-h-[44px] flex items-center gap-2 py-1.5 pl-1.5 pr-3 rounded-xl cursor-pointer transition-all ${
+                    selected
+                      ? 'bg-[var(--pri-xl)] ring-1.5 ring-[var(--pri)]'
+                      : 'bg-[var(--bg)] opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  <div className="w-11 h-8 rounded-lg overflow-hidden shrink-0 bg-[#1e3530]">
+                    <ThemeArtwork
+                      theme={pkg.theme}
+                      gradient={pkg.gradient}
+                      photoSrc={photo.src}
+                      alt={photo.alt}
+                      compact
+                      className="w-full h-full"
+                    />
+                  </div>
+                  <span
+                    className={`text-[11px] whitespace-nowrap ${
+                      selected
+                        ? 'font-semibold text-[var(--pri-d)] dark:text-[var(--tx)]'
+                        : 'font-medium text-[var(--tx2)]'
+                    }`}
+                  >
+                    {photo.caption}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 详情 / 评价 独立分段 Tab */}
+        <div className="px-4 py-2.5 bg-[var(--card)] shrink-0">
+          <div
+            role="tablist"
+            aria-label="套餐详情与住客评价切换"
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg)] border border-[var(--line)]"
+          >
+            {[
+              { id: 'details' as const, label: '套餐详情' },
+              { id: 'reviews' as const, label: `评价 (${tabReviewCount})` },
+            ].map((tabItem) => {
+              const active = detailTab === tabItem.id;
+              return (
+                <button
+                  key={tabItem.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => switchDetailTab(tabItem.id)}
+                  className={`relative min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition-colors flex items-center justify-center gap-1.5 tabular-nums ${
+                    active
+                      ? 'text-white dark:text-[#0b0c0e]'
+                      : 'text-[var(--tx2)] hover:text-[var(--tx)]'
+                  }`}
+                >
+                  {active && (
+                    <SegmentedSlidePill
+                      layoutId="pdp-main-tab-pill"
+                      className="bg-[var(--pri-d)] dark:bg-[var(--pri)] shadow-2xs"
+                    />
+                  )}
+                  <span className="relative z-10">{tabItem.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* 滚动内容区 */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-5 lg:p-6 lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)] lg:gap-6 lg:space-y-0 lg:items-start">
-          <div className="min-w-0 space-y-5">
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 overflow-y-auto p-4"
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            {detailTab === 'details' ? (
+              <motion.div
+                key="pdp-tab-details"
+                initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={{
+                  duration: shouldReduceMotion ? 0.08 : 0.16,
+                  ease: APPLE_EASE,
+                }}
+                className="space-y-5"
+              >
           {bookedOrder && (
             <div className="p-3 rounded-2xl bg-[var(--pri-xl)] border border-[var(--pri)]/20 flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-[var(--pri-d)] shrink-0 mt-0.5" />
@@ -558,33 +1114,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </div>
           )}
 
-          <section aria-label="套餐场景示意图库" className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xs font-extrabold text-[var(--tx)]">更多场景照片</h3>
-                <p className="mt-0.5 text-[9px] text-[var(--tx3)]">目的地与体验示意 · 非具体商家实拍</p>
-              </div>
-              <button type="button" onClick={() => setGalleryViewerOpen(true)} className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--card)] px-3 text-[10px] font-bold text-[var(--pri-d)]">
-                <Maximize2 className="h-3 w-3" /> 放大浏览
-              </button>
-            </div>
-            <div className="-mx-1 flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {galleryPhotos.map((photo, index) => (
-                <button
-                  key={`${photo.src}-${index}`}
-                  type="button"
-                  aria-label={`查看第${index + 1}张：${photo.caption}`}
-                  aria-pressed={index === activeGalleryIndex}
-                  onClick={() => setActiveGalleryIndex(index)}
-                  className={`group relative h-[94px] w-[138px] shrink-0 snap-start overflow-hidden rounded-xl border-2 bg-[var(--line2)] text-left sm:h-[108px] sm:w-[166px] ${index === activeGalleryIndex ? 'border-[var(--pri)]' : 'border-transparent'}`}
-                >
-                  <img src={photo.src} alt={photo.alt} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-                  <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/75 to-transparent px-2 pb-1.5 pt-4 text-[9px] font-bold text-white">{photo.caption}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-
           <div className="space-y-2">
             <h3 className="text-xs font-extrabold text-[var(--tx)]">套餐亮点</h3>
             <ul className="space-y-1.5">
@@ -600,34 +1129,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </ul>
           </div>
 
-          <section className="rounded-2xl border border-[var(--pri)]/25 bg-gradient-to-br from-[var(--pri-xl)]/90 to-[var(--card)] p-3.5" aria-label="本地演示度假建议">
-            <div className="flex items-start gap-2.5">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--pri-d)] text-white"><Bot className="h-4 w-4" /></span>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <h3 className="text-[12px] font-extrabold text-[var(--tx)]">小管家看了这次安排</h3>
-                  <span className="rounded-full border border-[var(--pri)]/25 bg-[var(--card)] px-2 py-0.5 text-[9px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)]">本地演示</span>
-                </div>
-                <p className="mt-1 text-[9.5px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)]">{localGuide.sceneLabel} · {localGuide.dateLabel} · {selectedGuest.label}</p>
-                <p className="mt-1.5 text-[10.5px] leading-relaxed text-[var(--tx2)]">{localGuide.reason}</p>
-                <div className="mt-2 rounded-xl border border-[var(--line2)] bg-[var(--card)]/80 px-2.5 py-2">
-                  <div className="text-[9.5px] font-extrabold text-[var(--tx)]">权益速览：{localGuide.serviceSummary}</div>
-                  <div className="mt-1 text-[9.5px] leading-relaxed text-[var(--tx2)]">出发前提醒：{localGuide.nextStep}</div>
-                </div>
-                {localGuideExpanded && (
-                  <p className="mt-2 text-[9px] leading-relaxed text-[var(--tx3)]">这条建议只依据当前套餐资料、日期和出行规格进行本地规则整理；不调用在线 AI、不查询实时天气或商家库存。具体权益与时段请以清单和商家确认信息为准。</p>
-                )}
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={() => document.getElementById('pdp-included-services')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className="inline-flex min-h-[31px] items-center gap-1 rounded-full bg-[var(--pri-d)] px-2.5 text-[9.5px] font-extrabold text-white">核对权益清单 <ChevronDown className="h-3 w-3 -rotate-90" /></button>
-                  <button type="button" onClick={() => setLocalGuideExpanded((current) => !current)} aria-expanded={localGuideExpanded} className="min-h-[31px] rounded-full px-2 text-[9.5px] font-bold text-[var(--tx2)]">{localGuideExpanded ? '收起说明' : '建议依据'}</button>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <ExperienceReviewSamples pkg={pkg} />
-
-          <div id="pdp-included-services" className="space-y-2 scroll-mt-4">
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-extrabold text-[var(--tx)]">
                 一价全包清单（{pkg.merchantCount}家商家 · {pkg.serviceCount}项）
@@ -692,8 +1194,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             );
           })()}
 
-          </div>
-          <aside className="min-w-0 space-y-4 lg:sticky lg:top-0 lg:self-start lg:max-h-[calc(90vh-360px)] lg:overflow-y-auto lg:overscroll-contain">
           <div className="p-3.5 rounded-2xl bg-[var(--bg)] border border-[var(--line)] space-y-3">
             <div>
               <div className="flex items-center justify-between gap-2 mb-1">
@@ -773,7 +1273,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               ) : (
                 <div className="mt-1.5 flex items-center gap-1 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">
                   <Check className="w-3 h-3 shrink-0" />
-                  <span>与现有行程无冲突 · 余量仍需商家确认</span>
+                  <span>日期空闲 · 与现有行程无冲突，气温客流适宜</span>
                 </div>
               )}
             </div>
@@ -799,14 +1299,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </button>
                 ))}
               </div>
-            </div>
-
-            <div role="note" className="flex items-start gap-2.5 p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-700/35">
-              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-300" />
-              <div className="space-y-0.5">
-                <div className="text-[11px] font-extrabold text-amber-900 dark:text-amber-200">估价已按日期与规格更新，库存待确认</div>
-                <div className="text-[10.5px] leading-relaxed text-amber-900/75 dark:text-amber-100/75">当前预览未连接实时房态；节假日、指定房型或额外服务如有差价，会在商家确认后的付款页说明。</div>
-              </div>
+              {initialGuests && (
+                <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--tx3)]">
+                  搜索同行条件：{initialGuests}。当前价格按「{selectedGuest.label}」静态演示规格估算，儿童年龄规则未接入。
+                </p>
+              )}
             </div>
 
             {travelers.length > 0 && (
@@ -992,7 +1489,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   role="switch"
                   aria-checked={usePoints}
                   onClick={() => setUsePoints((v) => !v)}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold border transition-colors cursor-pointer shrink-0 ${
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-[11px] font-extrabold border transition-colors cursor-pointer shrink-0 ${
                     usePoints
                       ? 'bg-emerald-600 text-white border-emerald-600'
                       : 'bg-[var(--card)] text-[var(--tx2)] border-[var(--line)]'
@@ -1008,7 +1505,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             <div className="flex items-start gap-1.5 text-[10.5px] text-[var(--tx2)]">
               <ShieldCheck className="w-3.5 h-3.5 text-[var(--pri)] shrink-0 mt-0.5" />
               <span>
-                产品主题色由平台运营指定（{meta.name}主题），商家不可覆盖改色。
+                {isStaticDemo
+                  ? '静态演示：权益与退改信息为样例，不会真实锁房、签发核销码或受理退款'
+                  : '一价全包权益锁定 · 预订即生成多商家统一核销码，未核销支持随时退'}
               </span>
             </div>
           </div>
@@ -1044,11 +1543,36 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
             </ExpandableCollapse>
           </div>
-          </aside>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="pdp-tab-reviews"
+                initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={{
+                  duration: shouldReduceMotion ? 0.08 : 0.16,
+                  ease: APPLE_EASE,
+                }}
+              >
+                <PackageReviewsSection
+                  pkg={pkg}
+                  bookings={bookings}
+                  powerSavingMode={powerSavingMode}
+                  onOpenOrderReview={onOpenOrderReview}
+                  onNotify={onNotify}
+                  onReviewAdded={(newReview) => {
+                    setDirectReviews(loadDirectPackageReviews());
+                    onSyncDirectReview?.(newReview);
+                  }}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* 底部购买栏 */}
-        <div className="px-4 py-3 lg:px-6 border-t border-[var(--line)] bg-[var(--card)] flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom,12px))] border-t border-[var(--line)] bg-[var(--card)] flex items-center justify-between gap-3 shrink-0">
           <div>
             <div className="flex items-baseline gap-1.5">
               <span className="text-xl font-extrabold text-[var(--acc)] tabular-nums">
@@ -1068,8 +1592,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </span>
               )}
               <span className="text-[10.5px] text-[var(--tx3)] font-semibold">
-                参考估价 · 积分为演示值
+                实付 · 返+{checkoutPricing.pointsEarned}分
               </span>
+            </div>
+            <div className="mt-1 max-w-[210px] text-[9.5px] leading-snug text-[var(--tx3)]">
+              {checkInDate} · {selectedGuest.label} · {isStaticDemo ? '演示参考总价' : '当前应付'}
+              {isStaticDemo && <div>附加费用、实时库存与退改政策尚未核验</div>}
             </div>
             {totalSavings > 0 && (
               <div className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
@@ -1084,35 +1612,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   .join(' · ')}
               </div>
             )}
-            <div className="mt-1 text-[9.5px] text-[var(--tx3)]">退改按商家条款；付款前核对最终价与附加费用</div>
           </div>
 
           <div className="relative shrink-0">
             <motion.button
               type="button"
-              onClick={() =>
-                onBook(
-                  pkg,
-                  checkInDate,
-                  selectedGuest.label,
-                  checkoutPricing,
-                  activeCouponEval
-                    ? {
-                        id: activeCouponEval.coupon.id,
-                        title: activeCouponEval.coupon.title,
-                        discount: activeCouponEval.discount,
-                      }
-                    : undefined,
-                  resolvedSelectedTravelers.length > 0
-                    ? buildTravelerSnapshots(resolvedSelectedTravelers)
-                    : undefined
-                )
-              }
+              onClick={() => isStaticDemo ? setBookingReviewOpen(true) : submitBooking()}
               whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
               transition={APPLE_SPRING_SNAPPY}
               className="relative px-5 py-2.5 rounded-full bg-[var(--acc)] text-xs font-extrabold text-white shadow-sm cursor-pointer min-h-[44px] whitespace-nowrap"
             >
-              {bookedOrder ? '再次预订 · 核对费用' : '提交预订单 · 核对费用'}
+              {isStaticDemo ? '复核演示订单' : bookedOrder ? '再次预订 · 去支付' : '提交订单 · 去支付'}
             </motion.button>
           </div>
         </div>
@@ -1198,43 +1708,50 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           )}
         </AnimatePresence>
 
+        {/* 全屏查看大图 & 实景影集短片播放器 */}
         <AnimatePresence>
-          {galleryViewerOpen && activeGalleryPhoto && (
-            <motion.div
-              key="package-gallery-viewer"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: shouldReduceMotion ? 0.1 : 0.18 }}
-              onClick={() => setGalleryViewerOpen(false)}
-              className="absolute inset-0 z-40 flex flex-col bg-[#101311]/95 p-3 text-white backdrop-blur-sm sm:p-5"
-              role="dialog"
-              aria-modal="true"
-              aria-label="套餐场景示意图片浏览器"
+          {mediaViewerState && (
+            <ProductMediaViewerModal
+              title={pkg.title}
+              destination={pkg.destination}
+              theme={pkg.theme}
+              gradient={pkg.gradient}
+              photos={galleryPhotos}
+              initialIndex={mediaViewerState.index}
+              initialMode={mediaViewerState.mode}
+              initialZoom={mediaViewerState.initialZoom}
+              powerSavingMode={powerSavingMode}
+              onSyncIndex={handleSyncViewerIndex}
+              onClose={() => setMediaViewerState(null)}
+            />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {bookingReviewOpen && isStaticDemo && (
+            <MotionDialog
+              key={`static-booking-review-${pkg.id}`}
+              onClose={() => setBookingReviewOpen(false)}
+              dataTheme={pkg.theme}
+              ariaLabel="演示订单价格与信息复核"
+              powerSavingMode={powerSavingMode}
+              backdropClassName="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+              dialogClassName="bg-[var(--card)] text-[var(--tx)] w-full max-w-[380px] rounded-3xl p-5 space-y-4 shadow-2xl border border-[var(--line)]"
             >
-              <div className="relative z-10 flex items-center justify-between gap-3">
-                <div>
-                  <strong className="text-sm">{pkg.title}</strong>
-                  <p className="mt-0.5 text-[10px] text-white/65">场景示意图 · 非具体商家实拍</p>
-                </div>
-                <button type="button" onClick={(event) => { event.stopPropagation(); setGalleryViewerOpen(false); }} aria-label="关闭图片浏览器" className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-white/20 bg-white/10 text-white">
-                  <X className="h-4 w-4" />
-                </button>
+              <div>
+                <h2 className="text-base font-extrabold">下单前复核（静态演示）</h2>
+                <p className="mt-1 text-xs text-[var(--tx2)]">请核对日期、人数和本地计算的示例总价；不会查询真实房态或发起支付。</p>
               </div>
-              <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center gap-1 py-3 sm:gap-3">
-                <button type="button" onClick={(event) => { event.stopPropagation(); setActiveGalleryIndex((current) => (current - 1 + galleryPhotos.length) % galleryPhotos.length); }} aria-label="上一张图片" className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/10 text-white sm:h-11 sm:w-11">
-                  <ChevronLeft className="h-5 w-5" />
-                </button>
-                <img src={activeGalleryPhoto.src} alt={activeGalleryPhoto.alt} className="max-h-full min-w-0 max-w-[calc(100%-96px)] rounded-xl object-contain shadow-2xl sm:max-w-[calc(100%-140px)]" />
-                <button type="button" onClick={(event) => { event.stopPropagation(); setActiveGalleryIndex((current) => (current + 1) % galleryPhotos.length); }} aria-label="下一张图片" className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/10 text-white sm:h-11 sm:w-11">
-                  <ChevronRight className="h-5 w-5" />
-                </button>
+              <div className="rounded-2xl bg-[var(--bg)] border border-[var(--line)] p-3 space-y-2 text-xs">
+                <div className="flex justify-between gap-3"><span className="text-[var(--tx2)]">套餐</span><b className="text-right">{pkg.title}</b></div>
+                <div className="flex justify-between gap-3"><span className="text-[var(--tx2)]">日期 / 人数规格</span><b className="text-right">{checkInDate} · {selectedGuest.label}</b></div>
+                <div className="flex justify-between gap-3"><span className="text-[var(--tx2)]">演示参考总价</span><b className="text-base text-[var(--acc)]">¥{finalPrice.toLocaleString()}</b></div>
+                <div className="pt-2 border-t border-[var(--line)] leading-relaxed text-[10.5px] text-[var(--tx3)]">额外费用、实时库存和取消/变更规则未连接核验；如需更改日期或规格，请返回修改，金额会重新试算。当前不会创建支付请求。</div>
               </div>
-              <div className="relative z-10 flex items-center justify-between gap-2 pb-1 text-[10px] text-white/80" aria-live="polite">
-                <span className="truncate">{activeGalleryPhoto.caption}</span>
-                <span className="shrink-0 tabular-nums">{activeGalleryIndex + 1} / {galleryPhotos.length}</span>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setBookingReviewOpen(false)} className="min-h-[44px] rounded-full border border-[var(--line)] bg-[var(--bg)] text-xs font-bold">返回调整</button>
+                <button type="button" onClick={submitBooking} className="min-h-[44px] rounded-full bg-[var(--acc)] text-white text-xs font-extrabold">生成本机演示订单</button>
               </div>
-            </motion.div>
+            </MotionDialog>
           )}
         </AnimatePresence>
       </motion.div>

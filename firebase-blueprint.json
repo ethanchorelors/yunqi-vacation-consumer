@@ -1,0 +1,605 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public/basic user profile storing non-PII preferences, loyalty points, and saved package bookmarks.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "pointsBalance": {
+          "type": "number"
+        },
+        "savedPackageIds": {
+          "type": "array",
+          "description": "Up to 100 bookmarked package IDs."
+        },
+        "rewardedReviewPackages": {
+          "type": "array",
+          "description": "Up to 100 package IDs that have already received the one-time review bonus."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "pointsBalance",
+        "savedPackageIds",
+        "rewardedReviewPackages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Isolated PII document storing user email and private vacation persona metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "vacationPersonaTag": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "UserBooking": {
+      "title": "UserBooking",
+      "description": "Owner-scoped vacation booking order with fulfillment steps, review, refund, and electronic invoice metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packageTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "ocean",
+            "forest",
+            "heritage",
+            "grassland",
+            "snow",
+            "city",
+            "desert",
+            "blossom",
+            "autumn"
+          ]
+        },
+        "checkInDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "guests": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "totalPrice": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending_payment",
+            "active",
+            "completed",
+            "cancelled",
+            "refunding",
+            "refunded"
+          ]
+        },
+        "qrPassCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "steps": {
+          "type": "array"
+        },
+        "review": {
+          "type": "object"
+        },
+        "invoiceRecord": {
+          "type": "object"
+        },
+        "refundRecord": {
+          "type": "object"
+        },
+        "couponId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "couponTitle": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "couponDiscount": {
+          "type": "number"
+        },
+        "pointsUsed": {
+          "type": "number"
+        },
+        "pointsDiscount": {
+          "type": "number"
+        },
+        "pointsEarned": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["wechat", "alipay", "unionpay", "enterprise"]
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "contactPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "packageId",
+        "packageTitle",
+        "destination",
+        "theme",
+        "checkInDate",
+        "guests",
+        "totalPrice",
+        "status",
+        "qrPassCode",
+        "steps",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TravelerRecord": {
+      "title": "TravelerRecord",
+      "description": "Owner-scoped saved traveler profile containing private identity fields.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "relation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "idType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "idNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "dietaryOrNeed": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "relation",
+        "idType",
+        "idNumber",
+        "phone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InvoiceTitleRecord": {
+      "title": "InvoiceTitleRecord",
+      "description": "Owner-scoped electronic invoice title configuration.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "titleType": {
+          "type": "string",
+          "enum": ["personal", "company"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "taxId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "titleType",
+        "name",
+        "email",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ButlerRequestRecord": {
+      "title": "ButlerRequestRecord",
+      "description": "Owner-scoped concierge service ticket and message thread.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "butlerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "butlerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "orderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "packageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "packageTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "stepId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "stepTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["shuttle", "luggage", "dining", "photo", "special", "consult"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "enum": ["accepted", "in_progress", "ready", "completed", "cancelled"]
+        },
+        "scheduledTime": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "dispatchSummary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "messages": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "butlerId",
+        "butlerName",
+        "destination",
+        "category",
+        "title",
+        "note",
+        "status",
+        "messages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicPackageReview": {
+      "title": "PublicPackageReview",
+      "description": "Publicly readable non-PII package review submitted by verified travelers.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "packageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "authorInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
+        },
+        "companionType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "stayDateLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "guestSpec": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "rating": {
+          "type": "number"
+        },
+        "dimensions": {
+          "type": "object"
+        },
+        "verifiedStay": {
+          "type": "boolean"
+        },
+        "helpfulCount": {
+          "type": "number"
+        },
+        "aspectTags": {
+          "type": "array"
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 800
+        },
+        "isUserSubmitted": {
+          "type": "boolean"
+        },
+        "timelineTimestamp": {
+          "type": "number"
+        },
+        "linkedOrderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "isPublic",
+        "packageId",
+        "authorName",
+        "authorInitials",
+        "companionType",
+        "stayDateLabel",
+        "guestSpec",
+        "rating",
+        "dimensions",
+        "verifiedStay",
+        "helpfulCount",
+        "aspectTags",
+        "comment",
+        "isUserSubmitted",
+        "timelineTimestamp",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User non-PII profile, loyalty points balance, saved package bookmarks, and review bonus ledger."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "Owner-only PII profile storing email and private persona tag."
+    },
+    "/users/{userId}/bookings/{orderId}": {
+      "schema": { "$ref": "#/entities/UserBooking" },
+      "description": "Owner-only vacation bookings, verification step progress, order reviews, and invoice/refund metadata."
+    },
+    "/users/{userId}/travelers/{travelerId}": {
+      "schema": { "$ref": "#/entities/TravelerRecord" },
+      "description": "Owner-only traveler contacts and identity records."
+    },
+    "/users/{userId}/invoiceTitles/{titleId}": {
+      "schema": { "$ref": "#/entities/InvoiceTitleRecord" },
+      "description": "Owner-only saved electronic invoice titles."
+    },
+    "/users/{userId}/butlerRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ButlerRequestRecord" },
+      "description": "Owner-only concierge service tickets and message history."
+    },
+    "/packageReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/PublicPackageReview" },
+      "description": "Publicly queryable verified package reviews with four-dimension scores (PII excluded)."
+    }
+  }
+}

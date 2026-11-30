@@ -1,9 +1,19 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
-import BusinessWorkspaces from './BusinessWorkspaces.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { installStaticDemoApiGuard, isStaticDemo } from './utils/staticDemo.ts';
 import './index.css';
 
-const path = window.location.pathname;
-const isWorkspace = path === '/workbench' || path === '/platform' || path === '/merchant';
+installStaticDemoApiGuard();
 
-createRoot(document.getElementById('root')!).render(isWorkspace ? <BusinessWorkspaces /> : <App />);
+if (import.meta.env.PROD && isStaticDemo && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+  });
+}
+
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>
+);

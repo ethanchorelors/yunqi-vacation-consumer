@@ -1,0 +1,581 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidTheme(theme) {
+      return theme in [
+        'ocean',
+        'forest',
+        'heritage',
+        'grassland',
+        'snow',
+        'city',
+        'desert',
+        'blossom',
+        'autumn'
+      ];
+    }
+
+    function isValidBookingStatus(status) {
+      return status in [
+        'pending_payment',
+        'active',
+        'completed',
+        'cancelled',
+        'refunding',
+        'refunded'
+      ];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'pointsBalance',
+        'savedPackageIds',
+        'rewardedReviewPackages',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'photoURL',
+        'pointsBalance',
+        'savedPackageIds',
+        'rewardedReviewPackages',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.uid is string && data.uid == userId && isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+      (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+      data.pointsBalance is number && data.pointsBalance >= 0 && data.pointsBalance <= 10000000 &&
+      data.savedPackageIds is list && data.savedPackageIds.size() <= 100 &&
+      (data.savedPackageIds.size() == 0 || (data.savedPackageIds[0] is string && data.savedPackageIds[0].size() <= 128)) &&
+      data.rewardedReviewPackages is list && data.rewardedReviewPackages.size() <= 100 &&
+      (data.rewardedReviewPackages.size() == 0 || (data.rewardedReviewPackages[0] is string && data.rewardedReviewPackages[0].size() <= 128)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'vacationPersonaTag', 'createdAt', 'updatedAt']) &&
+      data.uid is string && data.uid == userId && isValidId(data.uid) &&
+      data.email is string && data.email.size() <= 160 &&
+      (!('vacationPersonaTag' in data) || (data.vacationPersonaTag is string && data.vacationPersonaTag.size() <= 80)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserBooking(data, userId, orderId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'packageId',
+        'packageTitle',
+        'destination',
+        'theme',
+        'checkInDate',
+        'guests',
+        'totalPrice',
+        'status',
+        'qrPassCode',
+        'steps',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'packageId',
+        'packageTitle',
+        'destination',
+        'theme',
+        'checkInDate',
+        'guests',
+        'totalPrice',
+        'status',
+        'qrPassCode',
+        'steps',
+        'review',
+        'invoiceRecord',
+        'refundRecord',
+        'couponId',
+        'couponTitle',
+        'couponDiscount',
+        'pointsUsed',
+        'pointsDiscount',
+        'pointsEarned',
+        'paymentMethod',
+        'paidAt',
+        'contactPhone',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.id is string && data.id == orderId && isValidId(data.id) &&
+      data.userId is string && data.userId == userId && isValidId(data.userId) &&
+      data.packageId is string && isValidId(data.packageId) &&
+      data.packageTitle is string && data.packageTitle.size() >= 1 && data.packageTitle.size() <= 120 &&
+      data.destination is string && data.destination.size() >= 1 && data.destination.size() <= 80 &&
+      data.theme is string && isValidTheme(data.theme) &&
+      data.checkInDate is string && data.checkInDate.size() == 10 && data.checkInDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      data.guests is string && data.guests.size() >= 1 && data.guests.size() <= 60 &&
+      data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 10000000 &&
+      data.status is string && isValidBookingStatus(data.status) &&
+      data.qrPassCode is string && data.qrPassCode.size() >= 1 && data.qrPassCode.size() <= 64 &&
+      data.steps is list && data.steps.size() <= 25 &&
+      (data.steps.size() == 0 || data.steps[0] is map) &&
+      (!('review' in data) || data.review is map) &&
+      (!('invoiceRecord' in data) || data.invoiceRecord is map) &&
+      (!('refundRecord' in data) || data.refundRecord is map) &&
+      (!('couponId' in data) || (data.couponId is string && data.couponId.size() <= 80)) &&
+      (!('couponTitle' in data) || (data.couponTitle is string && data.couponTitle.size() <= 100)) &&
+      (!('couponDiscount' in data) || (data.couponDiscount is number && data.couponDiscount >= 0)) &&
+      (!('pointsUsed' in data) || (data.pointsUsed is number && data.pointsUsed >= 0)) &&
+      (!('pointsDiscount' in data) || (data.pointsDiscount is number && data.pointsDiscount >= 0)) &&
+      (!('pointsEarned' in data) || (data.pointsEarned is number && data.pointsEarned >= 0)) &&
+      (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['wechat', 'alipay', 'unionpay', 'enterprise'])) &&
+      (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 64)) &&
+      (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 32)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTraveler(data, userId, travelerId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'name',
+        'relation',
+        'idType',
+        'idNumber',
+        'phone',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'name',
+        'relation',
+        'idType',
+        'idNumber',
+        'phone',
+        'dietaryOrNeed',
+        'isDefault',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.id is string && data.id == travelerId && isValidId(data.id) &&
+      data.userId is string && data.userId == userId && isValidId(data.userId) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+      data.relation is string && data.relation.size() >= 1 && data.relation.size() <= 20 &&
+      data.idType is string && data.idType.size() >= 1 && data.idType.size() <= 30 &&
+      data.idNumber is string && data.idNumber.size() >= 1 && data.idNumber.size() <= 60 &&
+      data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 30 &&
+      (!('dietaryOrNeed' in data) || (data.dietaryOrNeed is string && data.dietaryOrNeed.size() <= 120)) &&
+      (!('isDefault' in data) || data.isDefault is bool) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidInvoiceTitle(data, userId, titleId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'titleType',
+        'name',
+        'email',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'titleType',
+        'name',
+        'taxId',
+        'email',
+        'isDefault',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.id is string && data.id == titleId && isValidId(data.id) &&
+      data.userId is string && data.userId == userId && isValidId(data.userId) &&
+      data.titleType is string && data.titleType in ['personal', 'company'] &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+      (!('taxId' in data) || (data.taxId is string && data.taxId.size() <= 40)) &&
+      data.email is string && data.email.size() >= 1 && data.email.size() <= 160 &&
+      (!('isDefault' in data) || data.isDefault is bool) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidButlerRequest(data, userId, requestId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'butlerId',
+        'butlerName',
+        'destination',
+        'category',
+        'title',
+        'note',
+        'status',
+        'messages',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'butlerId',
+        'butlerName',
+        'orderId',
+        'packageId',
+        'packageTitle',
+        'destination',
+        'stepId',
+        'stepTitle',
+        'category',
+        'title',
+        'note',
+        'status',
+        'scheduledTime',
+        'dispatchSummary',
+        'messages',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.id is string && data.id == requestId && isValidId(data.id) &&
+      data.userId is string && data.userId == userId && isValidId(data.userId) &&
+      data.butlerId is string && data.butlerId.size() >= 1 && data.butlerId.size() <= 80 &&
+      data.butlerName is string && data.butlerName.size() >= 1 && data.butlerName.size() <= 60 &&
+      (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128)) &&
+      (!('packageId' in data) || (data.packageId is string && data.packageId.size() <= 128)) &&
+      (!('packageTitle' in data) || (data.packageTitle is string && data.packageTitle.size() <= 120)) &&
+      data.destination is string && data.destination.size() >= 1 && data.destination.size() <= 80 &&
+      (!('stepId' in data) || (data.stepId is string && data.stepId.size() <= 128)) &&
+      (!('stepTitle' in data) || (data.stepTitle is string && data.stepTitle.size() <= 120)) &&
+      data.category is string && data.category in ['shuttle', 'luggage', 'dining', 'photo', 'special', 'consult'] &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+      data.note is string && data.note.size() <= 600 &&
+      data.status is string && data.status in ['accepted', 'in_progress', 'ready', 'completed', 'cancelled'] &&
+      (!('scheduledTime' in data) || (data.scheduledTime is string && data.scheduledTime.size() <= 60)) &&
+      (!('dispatchSummary' in data) || (data.dispatchSummary is string && data.dispatchSummary.size() <= 300)) &&
+      data.messages is list && data.messages.size() <= 50 &&
+      (data.messages.size() == 0 || data.messages[0] is map) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPublicPackageReview(data, reviewId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'isPublic',
+        'packageId',
+        'authorName',
+        'authorInitials',
+        'companionType',
+        'stayDateLabel',
+        'guestSpec',
+        'rating',
+        'dimensions',
+        'verifiedStay',
+        'helpfulCount',
+        'aspectTags',
+        'comment',
+        'isUserSubmitted',
+        'timelineTimestamp',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'isPublic',
+        'packageId',
+        'authorName',
+        'authorInitials',
+        'companionType',
+        'stayDateLabel',
+        'guestSpec',
+        'rating',
+        'dimensions',
+        'verifiedStay',
+        'helpfulCount',
+        'aspectTags',
+        'comment',
+        'isUserSubmitted',
+        'timelineTimestamp',
+        'linkedOrderId',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.id is string && data.id == reviewId && isValidId(data.id) &&
+      data.userId is string && data.userId == request.auth.uid && isValidId(data.userId) &&
+      data.isPublic is bool && data.isPublic == true &&
+      data.packageId is string && isValidId(data.packageId) &&
+      data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+      data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 8 &&
+      data.companionType is string && data.companionType.size() >= 1 && data.companionType.size() <= 30 &&
+      data.stayDateLabel is string && data.stayDateLabel.size() >= 1 && data.stayDateLabel.size() <= 40 &&
+      data.guestSpec is string && data.guestSpec.size() >= 1 && data.guestSpec.size() <= 60 &&
+      data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+      data.dimensions is map &&
+      data.dimensions.keys().hasAll(['service', 'environment', 'transport', 'facilities']) &&
+      data.dimensions['service'] is number && data.dimensions['service'] >= 1 && data.dimensions['service'] <= 5 &&
+      data.dimensions['environment'] is number && data.dimensions['environment'] >= 1 && data.dimensions['environment'] <= 5 &&
+      data.dimensions['transport'] is number && data.dimensions['transport'] >= 1 && data.dimensions['transport'] <= 5 &&
+      data.dimensions['facilities'] is number && data.dimensions['facilities'] >= 1 && data.dimensions['facilities'] <= 5 &&
+      data.verifiedStay is bool &&
+      data.helpfulCount is number && data.helpfulCount >= 0 && data.helpfulCount <= 100000 &&
+      data.aspectTags is list && data.aspectTags.size() <= 10 &&
+      (data.aspectTags.size() == 0 || (data.aspectTags[0] is string && data.aspectTags[0].size() <= 40)) &&
+      data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 800 &&
+      data.isUserSubmitted is bool && data.isUserSubmitted == true &&
+      data.timelineTimestamp is number && data.timelineTimestamp > 0 &&
+      (!('linkedOrderId' in data) || (data.linkedOrderId is string && data.linkedOrderId.size() <= 128)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // 1. User Non-PII Profile
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'photoURL',
+          'pointsBalance',
+          'savedPackageIds',
+          'rewardedReviewPackages',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // 2. User Isolated Private PII Account
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          isValidUserPrivateAccount(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          isValidUserPrivateAccount(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'vacationPersonaTag',
+            'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      // 3. Owner Bookings
+      match /bookings/{orderId} {
+        allow get: if isValidId(userId) && isValidId(orderId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(orderId) && isOwner(userId) &&
+          isValidUserBooking(incoming(), userId, orderId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(orderId) && isOwner(userId) &&
+          isValidUserBooking(incoming(), userId, orderId) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'cancelled' &&
+          existing().status != 'refunded' &&
+          (
+            // Action 1: Active / Pending order progression, verification, payment, or refund
+            (existing().status != 'completed' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'checkInDate',
+                'guests',
+                'totalPrice',
+                'status',
+                'qrPassCode',
+                'steps',
+                'review',
+                'invoiceRecord',
+                'refundRecord',
+                'pointsEarned',
+                'paymentMethod',
+                'paidAt',
+                'updatedAt'
+              ])) ||
+            // Action 2: Post-completion review or invoice updates only
+            (existing().status == 'completed' &&
+              incoming().status == 'completed' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'review',
+                'invoiceRecord',
+                'updatedAt'
+              ])) ||
+            // Action 3: Archive completed order to terminal cancelled status
+            (existing().status == 'completed' &&
+              incoming().status == 'cancelled' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'updatedAt'
+              ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(orderId) && isOwner(userId) &&
+          (existing().status == 'cancelled' || existing().status == 'refunded');
+      }
+
+      // 4. Owner Travelers
+      match /travelers/{travelerId} {
+        allow get: if isValidId(userId) && isValidId(travelerId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(travelerId) && isOwner(userId) &&
+          isValidTraveler(incoming(), userId, travelerId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(travelerId) && isOwner(userId) &&
+          isValidTraveler(incoming(), userId, travelerId) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'relation',
+            'idType',
+            'idNumber',
+            'phone',
+            'dietaryOrNeed',
+            'isDefault',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(travelerId) && isOwner(userId);
+      }
+
+      // 5. Owner Invoice Titles
+      match /invoiceTitles/{titleId} {
+        allow get: if isValidId(userId) && isValidId(titleId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(titleId) && isOwner(userId) &&
+          isValidInvoiceTitle(incoming(), userId, titleId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(titleId) && isOwner(userId) &&
+          isValidInvoiceTitle(incoming(), userId, titleId) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'titleType',
+            'name',
+            'taxId',
+            'email',
+            'isDefault',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(titleId) && isOwner(userId);
+      }
+
+      // 6. Owner Butler Service Requests
+      match /butlerRequests/{requestId} {
+        allow get: if isValidId(userId) && isValidId(requestId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(requestId) && isOwner(userId) &&
+          isValidButlerRequest(incoming(), userId, requestId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(requestId) && isOwner(userId) &&
+          isValidButlerRequest(incoming(), userId, requestId) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'completed' &&
+          existing().status != 'cancelled' &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'dispatchSummary',
+            'messages',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(requestId) && isOwner(userId) &&
+          (existing().status == 'completed' || existing().status == 'cancelled');
+      }
+    }
+
+    // 7. Public Verified Package Reviews (PII-free)
+    match /packageReviews/{reviewId} {
+      allow get: if isValidId(reviewId) && resource.data.isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isValidId(reviewId) && isVerifiedUser() &&
+        isValidPublicPackageReview(incoming(), reviewId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(reviewId) && isVerifiedUser() &&
+        isValidPublicPackageReview(incoming(), reviewId) &&
+        existing().userId == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().packageId == existing().packageId &&
+        incoming().isPublic == existing().isPublic &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'rating',
+          'dimensions',
+          'aspectTags',
+          'comment',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(reviewId) && isVerifiedUser() &&
+        existing().userId == request.auth.uid;
+    }
+  }
+}

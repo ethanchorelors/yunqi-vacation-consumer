@@ -85,10 +85,6 @@ export interface GuestStory {
   gradient: GradientSlot;
   aspect: 'tall' | 'medium' | 'short';
   hasVideo: boolean;
-  /** Optional in-session preview data; local demo posts are never uploaded by this prototype. */
-  mediaPreviewUrl?: string;
-  mediaKind?: 'image' | 'video';
-  demoOnly?: boolean;
   title: string;
   excerpt: string;
   linkedPackageId?: string;
@@ -112,7 +108,6 @@ export type OrderStatus = OrderLifecycleCoreState | 'refunding' | 'refunded';
 
 export type OrderLifecycleDeadlineKind =
   | 'payment_lock'
-  | 'unknown_payment'
   | 'fulfillment_window'
   | 'post_trip_window'
   | 'refund_sla'
@@ -198,18 +193,19 @@ export interface ItineraryStep {
   verifiedAt?: string;
 }
 
-export interface ReviewAttachmentMeta {
-  id: string;
-  name: string;
-  mimeType: string;
-  size: number;
+export interface BookingReviewDimensions {
+  service: number;
+  environment: number;
+  transport: number;
+  facilities: number;
 }
 
 export interface BookingReview {
   rating: number;
   comment: string;
   tags?: string[];
-  attachments?: ReviewAttachmentMeta[];
+  dimensions?: BookingReviewDimensions;
+  companionType?: string;
   createdAt: string;
 }
 
@@ -281,8 +277,6 @@ export interface BookingOrder {
   id: string;
   packageId: string;
   packageTitle: string;
-  /** 本地演示订单：不代表真实库存、支付、商家确认或可用凭证。 */
-  isDemoOrder?: boolean;
   destination: string;
   theme: ThemeKey;
   checkInDate: string;
@@ -299,8 +293,6 @@ export interface BookingOrder {
   couponDiscount?: number;
   priceSnapshot?: OrderPriceSnapshot;
   paymentExpiresAt?: number;
-  /** Local demo recovery marker only; never evidence of a real payment state. */
-  paymentStatusUnknown?: boolean;
   paidAt?: string;
   paymentMethod?: PaymentMethod;
   pointsUsed?: number;
@@ -431,6 +423,8 @@ export interface TeamBuildingProposal {
 
 export type CouponStatus = 'available' | 'used' | 'expired';
 
+export type CouponIssuerLevel = 'platform' | 'tenant' | 'merchant';
+
 export interface CouponItem {
   id: string;
   code: string;
@@ -443,7 +437,13 @@ export interface CouponItem {
   validUntil: string;
   status: CouponStatus;
   scopeLabel: string;
+  issuerLevel?: CouponIssuerLevel;
+  issuerName?: string;
+  applicableProducts?: string[];
+  validFrom?: string;
+  usageTimeLimit?: string;
   applicableScenes?: SceneId[];
+  applicableThemes?: ThemeKey[];
   usedOrderId?: string;
   usedAt?: string;
 }

@@ -24,6 +24,8 @@ import { triggerHapticFeedback } from '../utils/haptics';
 interface RefundModalProps {
   order: BookingOrder;
   powerSavingMode?: boolean;
+  isStaticDemo?: boolean;
+  onContactSupport?: () => void;
   onSubmitRefund: (
     orderId: string,
     payload: {
@@ -54,17 +56,6 @@ const STAGE_STEPS: Array<{
   { key: 'credited', label: '退款已到账', desc: '子券标记已退款，交易闭环完结' },
 ];
 
-const DEMO_STAGE_STEPS: Array<{
-  key: RefundProgressStage;
-  label: string;
-  desc: string;
-}> = [
-  { key: 'submitted', label: '提交演示申请', desc: '本地记录演示申请与估价快照' },
-  { key: 'reviewing', label: '模拟复核阶段', desc: '展示复核进度样式，不会联系商家' },
-  { key: 'processing', label: '模拟退款状态', desc: '本地推进状态，不会联系支付通道或退回资金' },
-  { key: 'credited', label: '演示流程结束', desc: '仅结束本地演示，没有实际退款到账或交易状态改变' },
-];
-
 function getStageIndex(stage: RefundProgressStage): number {
   if (stage === 'disputed') return 1;
   return Math.max(
@@ -76,6 +67,8 @@ function getStageIndex(stage: RefundProgressStage): number {
 export const RefundModal: React.FC<RefundModalProps> = ({
   order,
   powerSavingMode = false,
+  isStaticDemo = false,
+  onContactSupport,
   onSubmitRefund,
   onWithdrawRefund,
   onAdvanceRefund,
@@ -110,7 +103,6 @@ export const RefundModal: React.FC<RefundModalProps> = ({
     ? getStageIndex(refundRecord.stage)
     : 0;
   const isRefunded = order.status === 'refunded' || refundRecord?.stage === 'credited';
-  const stageSteps = order.isDemoOrder ? DEMO_STAGE_STEPS : STAGE_STEPS;
   const canWithdrawRefund = Boolean(
     order.status === 'refunding' &&
       refundRecord &&
@@ -152,7 +144,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
         onClose();
       }}
       closeOnEscape={!confirmSubmitOpen && !confirmWithdrawOpen}
-      ariaLabel={order.isDemoOrder ? '本地售后流程演示' : '售后退款试算与争议仲裁'}
+      ariaLabel="售后退款试算与争议仲裁"
       dataTheme={order.theme}
       powerSavingMode={powerSavingMode}
       backdropClassName="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end justify-center"
@@ -163,13 +155,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
             <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[var(--pri-d)] dark:text-[var(--pri)]">
               <Scale className="w-3.5 h-3.5 text-[var(--acc)] shrink-0" />
               <span>
-                {order.isDemoOrder
-                  ? isTrackingMode
-                    ? isRefunded
-                      ? '演示售后流程完成 · 未发生实际退款'
-                      : '本地售后进度演示'
-                    : '售后流程演示试算'
-                  : isTrackingMode
+                {isTrackingMode
                   ? isRefunded
                     ? '退款闭环完成 · 资金与权益已退回'
                     : '售后进度追踪与争议仲裁'
@@ -192,11 +178,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {order.isDemoOrder && (
-            <div role="note" className="rounded-xl border border-amber-300/80 bg-amber-50 dark:bg-amber-950/40 p-3 text-[10.5px] leading-relaxed text-amber-950 dark:text-amber-100">
-              本地售后流程演示：金额、审核进度、撤回与结束状态均为模拟数据，不会联系商家、支付机构或发起真实退款。
-            </div>
-          )}
+          {isStaticDemo && <div role="note" className="rounded-xl border border-amber-300/70 bg-amber-50 dark:bg-amber-950/25 px-3 py-2.5 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">静态演示试算：金额与流程仅依据本机样例数据估算，不会提交退款、冻结服务券或改变订单状态；实际规则与金额以正式订单页面为准。</div>}
           <AnimatePresence mode="wait">
           {isTrackingMode && refundRecord ? (
             <motion.div
@@ -223,30 +205,26 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                     }`}
                   >
                     {isRefunded
-                      ? order.isDemoOrder
-                        ? '演示已结束（未退款）'
-                        : '已退款到账'
+                      ? '已退款到账'
                       : refundRecord.stage === 'disputed'
-                      ? order.isDemoOrder ? '模拟仲裁阶段' : '平台争议仲裁中'
+                      ? '平台争议仲裁中'
                       : refundRecord.stage === 'processing'
-                      ? order.isDemoOrder ? '演示状态推进中' : '打款清算中'
-                      : order.isDemoOrder ? '模拟复核中' : '商户复核中'}
+                      ? '打款清算中'
+                      : '商户复核中'}
                   </span>
                 </div>
 
                 <div className="flex items-baseline justify-between gap-2">
                   <div>
                     <div className="text-[10.5px] text-[var(--tx3)]">
-                      {order.isDemoOrder
-                        ? isRefunded ? '模拟退款金额' : '模拟退款试算'
-                        : isRefunded ? '已退还总额' : '预计退还总额'}
+                      {isRefunded ? '已退还总额' : '预计退还总额'}
                     </div>
                     <div className="text-2xl font-extrabold text-[var(--acc)] tabular-nums">
                       ¥{refundRecord.estimatedRefundAmount.toLocaleString()}
                     </div>
                   </div>
                   <div className="text-right text-[11px] text-[var(--tx2)] tabular-nums">
-                    <div>{order.isDemoOrder ? '订单估价' : '原实付'} ¥{refundRecord.totalPaid.toLocaleString()}</div>
+                    <div>原实付 ¥{refundRecord.totalPaid.toLocaleString()}</div>
                     {refundRecord.verifiedDeduction > 0 && (
                       <div>
                         扣已核销 ¥{refundRecord.verifiedDeduction.toLocaleString()}
@@ -264,9 +242,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                         <TicketPercent className="w-3.5 h-3.5 shrink-0" />
                         <span>
                           优惠券「{refundRecord.returnedCouponTitle}」
-                          {order.isDemoOrder
-                            ? '仅预览返还，不更新卡包'
-                            : isRefunded ? '已退回卡包' : '将在退款完成时返还'}
+                          {isRefunded ? '已退回卡包' : '将在退款完成时返还'}
                         </span>
                       </div>
                     )}
@@ -275,9 +251,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                         <Coins className="w-3.5 h-3.5 shrink-0" />
                         <span>
                           {refundRecord.returnedPoints} 抵扣积分
-                          {order.isDemoOrder
-                            ? '仅为返还预览，不修改积分余额'
-                            : isRefunded ? '已返还账户' : '随退款同步返还'}
+                          {isRefunded ? '已返还账户' : '随退款同步返还'}
                         </span>
                       </div>
                     )}
@@ -285,11 +259,8 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                       <div className="flex items-start gap-1.5 text-rose-700 dark:text-rose-300 font-bold">
                         <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                         <span>
-                          {order.isDemoOrder ? '演示争议节点：' : '仲裁冻结子券：'}
-                          {refundRecord.disputedStepTitles.join('、')}
-                          {order.isDemoOrder
-                            ? '（仅本地标记）'
-                            : `（涉及金额 ¥${refundRecord.disputedAmount.toLocaleString()}）`}
+                          仲裁冻结子券：{refundRecord.disputedStepTitles.join('、')}
+                          （涉及金额 ¥{refundRecord.disputedAmount.toLocaleString()}）
                         </span>
                       </div>
                     )}
@@ -300,10 +271,10 @@ export const RefundModal: React.FC<RefundModalProps> = ({
               {/* 四段退款进度时间线 */}
               <div className="rounded-2xl bg-[var(--bg)] border border-[var(--line)] p-3.5 space-y-3">
                 <div className="text-xs font-extrabold text-[var(--tx)]">
-                  {order.isDemoOrder ? '本地售后演示进度' : '四段式售后进度追踪'}
+                  四段式售后进度追踪
                 </div>
                 <div className="space-y-3">
-                  {stageSteps.map((st, idx) => {
+                  {STAGE_STEPS.map((st, idx) => {
                     const done = idx <= activeStageIndex;
                     const isCurrent = idx === activeStageIndex && !isRefunded;
                     return (
@@ -320,7 +291,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                           >
                             {done ? '✓' : idx + 1}
                           </div>
-                          {idx < stageSteps.length - 1 && (
+                          {idx < STAGE_STEPS.length - 1 && (
                             <div
                               className={`w-0.5 h-6 mt-1 ${
                                 idx < activeStageIndex
@@ -380,16 +351,10 @@ export const RefundModal: React.FC<RefundModalProps> = ({
               <div className="rounded-2xl bg-[var(--bg)] border border-[var(--line)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-[var(--tx)]">
-                    {order.isDemoOrder ? '基于估价快照的逐项售后演示' : '基于支付快照的逐项退款试算'}
+                    基于支付快照的逐项退款试算
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-[var(--pri-xl)] text-[var(--pri-d)] dark:text-[var(--pri)] text-[10px] font-extrabold">
-                    {order.isDemoOrder
-                      ? quote.mode === 'full'
-                        ? '模拟全额退回'
-                        : quote.mode === 'disputed'
-                        ? '模拟争议流程'
-                        : '模拟按比例退回'
-                      : quote.mode === 'full'
+                    {quote.mode === 'full'
                       ? '全额可退'
                       : quote.mode === 'disputed'
                       ? '含争议仲裁项'
@@ -399,7 +364,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
 
                 <div className="space-y-1.5 text-[11px] pt-1 border-t border-[var(--line2)] tabular-nums">
                   <div className="flex items-center justify-between">
-                    <span className="text-[var(--tx2)]">{order.isDemoOrder ? '订单演示金额' : '订单原实付金额'}</span>
+                    <span className="text-[var(--tx2)]">订单原实付金额</span>
                     <span className="font-bold">¥{quote.totalPaid.toLocaleString()}</span>
                   </div>
 
@@ -433,7 +398,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
 
                   <div className="flex items-center justify-between pt-1.5 border-t border-[var(--line2)]">
                     <span className="text-xs font-extrabold text-[var(--tx)]">
-                      {order.isDemoOrder ? '模拟预计退回金额' : '预计退回金额'}
+                      预计退回金额
                     </span>
                     <span className="text-lg font-extrabold text-[var(--acc)]">
                       <AnimatedNumber
@@ -533,7 +498,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
               {/* 退款原因选择 */}
               <div className="space-y-2">
                 <div className="text-xs font-extrabold text-[var(--tx)]">
-                  {order.isDemoOrder ? '选择演示原因' : '选择退款/申诉原因'}
+                  选择退款/申诉原因
                 </div>
                 <div className="grid grid-cols-1 gap-1.5">
                   {REFUND_REASONS.map((item) => {
@@ -562,14 +527,19 @@ export const RefundModal: React.FC<RefundModalProps> = ({
 
         {/* 底部动作 */}
         <div className="px-4 py-3 border-t border-[var(--line)] bg-[var(--card)] shrink-0 space-y-2">
-          {isTrackingMode && refundRecord ? (
+          {isStaticDemo ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={onContactSupport} className="min-h-[44px] py-2.5 rounded-full bg-[var(--bg)] border border-[var(--line)] text-xs font-bold text-[var(--tx2)] cursor-pointer">人工支持入口</button>
+              <button type="button" onClick={onClose} className="min-h-[44px] py-2.5 rounded-full bg-[var(--pri-d)] text-white text-xs font-extrabold cursor-pointer">关闭试算</button>
+            </div>
+          ) : isTrackingMode && refundRecord ? (
               isRefunded ? (
                 <button
                   type="button"
                   onClick={onClose}
                   className="w-full min-h-[44px] py-2.5 rounded-full bg-[var(--pri-d)] text-white text-xs font-extrabold cursor-pointer"
                 >
-                  {order.isDemoOrder ? '演示流程结束 · 关闭详情' : '已完成退款 · 关闭详情'}
+                  已完成退款 · 关闭详情
                 </button>
               ) : canWithdrawRefund ? (
                 <div className="space-y-2">
@@ -580,7 +550,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                       className="min-h-[44px] py-2.5 rounded-full bg-[var(--bg)] border border-[var(--line)] text-xs font-bold text-[var(--tx)] cursor-pointer inline-flex items-center justify-center gap-1"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>{order.isDemoOrder ? '撤回演示申请' : '撤回申请继续出行'}</span>
+                      <span>撤回申请继续出行</span>
                     </button>
                     <button
                       type="button"
@@ -589,7 +559,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                       style={{ backgroundColor: 'var(--pri-d)' }}
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      <span>{order.isDemoOrder ? '推进演示进度' : '推进审核进度'}</span>
+                      <span>推进审核进度</span>
                     </button>
                   </div>
                 </div>
@@ -597,7 +567,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                 <div className="space-y-2">
                   <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
                     <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>{order.isDemoOrder ? '演示状态已进入末步；不会发起实际打款。' : '已进入原路打款清算阶段，当前退款申请已锁定不可撤回'}</span>
+                    <span>已进入原路打款清算阶段，当前退款申请已锁定不可撤回</span>
                   </div>
                   <button
                     type="button"
@@ -606,7 +576,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                     style={{ backgroundColor: 'var(--pri-d)' }}
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span>{order.isDemoOrder ? '完成演示流程' : '确认到账完成闭环'}</span>
+                    <span>确认到账完成闭环</span>
                   </button>
                 </div>
               )
@@ -637,11 +607,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                 <ShieldCheck className="w-4 h-4 shrink-0" />
                 <span>
                   {quote.disputedCount > 0
-                    ? order.isDemoOrder
-                      ? `提交仲裁流程演示（模拟 ¥${quote.estimatedRefundAmount.toLocaleString()}）`
-                      : `提交争议仲裁与退款申请（预退 ¥${quote.estimatedRefundAmount.toLocaleString()}）`
-                    : order.isDemoOrder
-                    ? `提交售后流程演示（模拟 ¥${quote.estimatedRefundAmount.toLocaleString()}）`
+                    ? `提交争议仲裁与退款申请（预退 ¥${quote.estimatedRefundAmount.toLocaleString()}）`
                     : `提交退款申请（预计退 ¥${quote.estimatedRefundAmount.toLocaleString()}）`}
                 </span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -652,12 +618,12 @@ export const RefundModal: React.FC<RefundModalProps> = ({
 
         {/* 提交退款二次确认弹窗 */}
         <AnimatePresence>
-          {confirmSubmitOpen && !isTrackingMode && (
+          {confirmSubmitOpen && !isTrackingMode && !isStaticDemo && (
             <MotionDialog
               key={`refund-submit-confirm-${order.id}`}
               onClose={() => setConfirmSubmitOpen(false)}
               dataTheme={order.theme}
-              ariaLabel={order.isDemoOrder ? '确认提交本地售后演示' : '确认提交退款申请'}
+              ariaLabel="确认提交退款申请"
               powerSavingMode={powerSavingMode}
               backdropClassName="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
               dialogClassName="bg-[var(--card)]/95 backdrop-blur-xl text-[var(--tx)] w-full max-w-[344px] rounded-[26px] p-5 space-y-4 shadow-[0_24px_60px_-14px_rgba(0,0,0,0.45)] border border-[var(--line)]"
@@ -685,29 +651,25 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                 </motion.span>
                 <div className="space-y-1">
                   <h2 className="text-[15px] font-extrabold text-[var(--tx)] tracking-tight">
-                    {order.isDemoOrder
-                      ? quote.disputedCount > 0 ? '确认提交仲裁流程演示？' : '确认提交售后流程演示？'
-                      : quote.disputedCount > 0
+                    {quote.disputedCount > 0
                       ? '确认提交争议仲裁与退款？'
                       : '确认提交售后退款申请？'}
                   </h2>
                   <p className="text-[11.5px] text-[var(--tx2)] leading-relaxed">
-                    {order.isDemoOrder
-                      ? `这只会在本地演示 ${frozenStepCount} 项服务状态，不会联系商家、冻结真实凭证或发起退款。`
-                      : `提交后将冻结 ${frozenStepCount} 项待退或争议子券并暂停核销；复核与仲裁阶段仍可撤回恢复出行，进入原路打款清算后不可取消。`}
+                    提交后将冻结 {frozenStepCount} 项待退或争议子券并暂停核销；复核与仲裁阶段仍可撤回恢复出行，进入原路打款清算后不可取消。
                   </p>
                 </div>
               </div>
 
               <div className="rounded-2xl bg-[var(--bg)] border border-[var(--line2)] p-3 space-y-1.5 text-[11px] tabular-nums">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[var(--tx2)]">{order.isDemoOrder ? '模拟退款金额' : '预计退还金额'}</span>
+                  <span className="text-[var(--tx2)]">预计退还金额</span>
                   <span className="text-sm font-extrabold text-[var(--acc)]">
                     ¥{quote.estimatedRefundAmount.toLocaleString()}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[var(--tx2)]">{order.isDemoOrder ? '模拟服务状态' : '冻结服务子券'}</span>
+                  <span className="text-[var(--tx2)]">冻结服务子券</span>
                   <span className="font-bold text-[var(--tx)]">
                     {frozenStepCount} 项
                     {quote.disputedCount > 0
@@ -725,7 +687,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                 )}
                 {(quote.couponReturnable || quote.returnedPoints > 0) && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[var(--tx2)]">{order.isDemoOrder ? '模拟返还权益' : '同步返还权益'}</span>
+                    <span className="text-[var(--tx2)]">同步返还权益</span>
                     <span className="font-bold text-[var(--pri-d)] dark:text-[var(--pri)] truncate max-w-[180px]">
                       {[
                         quote.couponReturnable && order.couponTitle
@@ -772,7 +734,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                   }}
                 >
                   <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>{order.isDemoOrder ? '确认开始演示' : '确认提交申请'}</span>
+                  <span>确认提交申请</span>
                 </motion.button>
               </div>
             </MotionDialog>
@@ -781,12 +743,12 @@ export const RefundModal: React.FC<RefundModalProps> = ({
 
         {/* 撤回退款恢复出行二次确认弹窗 */}
         <AnimatePresence>
-          {confirmWithdrawOpen && canWithdrawRefund && (
+          {confirmWithdrawOpen && canWithdrawRefund && !isStaticDemo && (
             <MotionDialog
               key={`refund-withdraw-confirm-${order.id}`}
               onClose={() => setConfirmWithdrawOpen(false)}
               dataTheme={order.theme}
-              ariaLabel={order.isDemoOrder ? '确认撤回本地售后演示' : '确认撤回退款申请'}
+              ariaLabel="确认撤回退款申请"
               powerSavingMode={powerSavingMode}
               backdropClassName="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
               dialogClassName="bg-[var(--card)]/95 backdrop-blur-xl text-[var(--tx)] w-full max-w-[344px] rounded-[26px] p-5 space-y-4 shadow-[0_24px_60px_-14px_rgba(0,0,0,0.45)] border border-[var(--line)]"
@@ -806,12 +768,10 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                 </motion.span>
                 <div className="space-y-1">
                   <h2 className="text-[15px] font-extrabold text-[var(--tx)] tracking-tight">
-                    {order.isDemoOrder ? '确认撤回本地演示申请？' : '确认撤回退款并继续出行？'}
+                    确认撤回退款并继续出行？
                   </h2>
                   <p className="text-[11.5px] text-[var(--tx2)] leading-relaxed">
-                    {order.isDemoOrder
-                      ? `这只会在本地撤回演示申请 ${refundRecord?.refundId}；不会恢复或变更真实服务、凭证或支付状态。`
-                      : `撤回后将取消售后单 ${refundRecord?.refundId}，立即解冻 ${frozenStepCount} 项服务子券并恢复「${order.packageTitle}」正常核销权益。`}
+                    撤回后将取消售后单 {refundRecord?.refundId}，立即解冻 {frozenStepCount} 项服务子券并恢复「{order.packageTitle}」正常核销权益。
                   </p>
                 </div>
               </div>
@@ -823,7 +783,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                   onClick={() => setConfirmWithdrawOpen(false)}
                   className="min-h-[44px] py-2.5 rounded-full bg-[var(--bg)] border border-[var(--line)] text-xs font-bold text-[var(--tx)] cursor-pointer transition-colors hover:bg-[var(--line2)]/40"
                 >
-                  {order.isDemoOrder ? '返回进度' : '暂不撤回'}
+                  暂不撤回
                 </motion.button>
                 <motion.button
                   type="button"
@@ -837,7 +797,7 @@ export const RefundModal: React.FC<RefundModalProps> = ({
                   style={{ backgroundColor: 'var(--pri-d)' }}
                 >
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                  <span>{order.isDemoOrder ? '确认撤回演示' : '确认撤回恢复'}</span>
+                  <span>确认撤回恢复</span>
                 </motion.button>
               </div>
             </MotionDialog>

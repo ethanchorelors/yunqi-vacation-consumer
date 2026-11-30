@@ -146,15 +146,8 @@ export const ContentSkeleton: React.FC<ContentSkeletonProps> = ({
 
       {/* 主推轮播骨架 */}
       <div className="space-y-2.5">
-        <div className="flex items-end justify-between">
-          <div className="space-y-1.5">
-            <div className="h-5 w-24 rounded-md theme-skeleton-strong" />
-            <div className="h-2.5 w-40 rounded theme-skeleton" />
-          </div>
-          <div className="flex gap-1">
-            <div className="w-8 h-8 rounded-full theme-skeleton" />
-            <div className="w-8 h-8 rounded-full theme-skeleton" />
-          </div>
+        <div className="flex items-center justify-between">
+          <div className="h-5 w-24 rounded-md theme-skeleton-strong" />
         </div>
 
         <div

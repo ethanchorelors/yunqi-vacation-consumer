@@ -23,7 +23,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { THEME_LIBRARY } from '../data/resortData';
 import { BookingOrder, ThemeKey } from '../types/resort';
-import { THEME_POSTER_PALETTES } from '../utils/generateProductPoster';
+import { THEME_POSTER_PALETTES } from '../utils/posterEngine';
 import { DESTINATION_WEATHER_PROFILES } from '../utils/weatherForecast';
 import { ThemeArtwork } from './ThemeArtwork';
 
@@ -273,7 +273,7 @@ export const TravelFootprintMap: React.FC<TravelFootprintMapProps> = ({
     }
 
     if (!isOnline) {
-      setVideoError('当前处于离线状态，联网后可调用 Gemini 生成行程路线轨迹视频。');
+      setVideoError('当前处于离线状态，联网后可智能生成行程路线轨迹视频。');
       return;
     }
 
@@ -1004,7 +1004,7 @@ export const TravelFootprintMap: React.FC<TravelFootprintMapProps> = ({
                 <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-center">
                   <Loader2 className="w-6 h-6 animate-spin text-[var(--pri)]" />
                   <div className="text-xs font-bold text-[var(--tx)]">
-                    Gemini 正在绘制多目的地主题色轨迹动画脚本...
+                    正在绘制多目的地主题色轨迹动画脚本...
                   </div>
                   <p className="text-[11px] text-[var(--tx3)]">
                     串联历史订单坐标与产品专属主题氛围

@@ -90,6 +90,10 @@ export const INITIAL_COUPONS: CouponItem[] = [
     validUntil: getRelativeDateYmd(4),
     status: 'available',
     scopeLabel: '全场套餐通用',
+    issuerLevel: 'platform',
+    issuerName: '云栖度假平台（演示）',
+    applicableProducts: ['云栖度假全场一价全包套餐'],
+    usageTimeLimit: '在有效期内下单时使用，需满足满 ¥1,500 门槛。',
   },
   {
     id: 'cpn-autumn-300',
@@ -102,6 +106,10 @@ export const INITIAL_COUPONS: CouponItem[] = [
     validUntil: '2026-12-31',
     status: 'available',
     scopeLabel: '全场套餐通用',
+    issuerLevel: 'tenant',
+    issuerName: '云栖精选度假计划（示例租户）',
+    applicableProducts: ['云栖精选山海度假套餐（示例范围）'],
+    usageTimeLimit: '在有效期内下单时使用，需满足满 ¥2,000 门槛。',
   },
   {
     id: 'cpn-member-90',
@@ -115,6 +123,10 @@ export const INITIAL_COUPONS: CouponItem[] = [
     validUntil: '2026-12-20',
     status: 'available',
     scopeLabel: '会员专享 · 亲子/情侣可用',
+    issuerLevel: 'platform',
+    issuerName: '云栖度假平台（演示）',
+    applicableProducts: ['亲子主题套餐', '情侣主题套餐', '私享度假套餐'],
+    usageTimeLimit: '在有效期内下单时使用，需满足满 ¥1,200 门槛，最高抵扣 ¥380。',
     applicableScenes: ['family', 'couple', 'private'],
   },
   {
@@ -128,6 +140,10 @@ export const INITIAL_COUPONS: CouponItem[] = [
     validUntil: '2026-12-31',
     status: 'available',
     scopeLabel: '无门槛通用',
+    issuerLevel: 'platform',
+    issuerName: '云栖度假平台（演示）',
+    applicableProducts: ['云栖度假全场一价全包套餐'],
+    usageTimeLimit: '在有效期内下单时使用，无消费门槛。',
   },
   {
     id: 'cpn-used-summer',
@@ -140,6 +156,10 @@ export const INITIAL_COUPONS: CouponItem[] = [
     validUntil: '2026-10-31',
     status: 'used',
     scopeLabel: '全场套餐通用',
+    issuerLevel: 'merchant',
+    issuerName: '海岛度假合作商家（示例商家）',
+    applicableProducts: ['海岛早鸟度假套餐（示例范围）'],
+    usageTimeLimit: '仅演示已使用记录；原规则为有效期内下单并满足满 ¥1,800 门槛。',
     usedOrderId: 'YQ-20261012-7741',
     usedAt: '2026-10-12',
   },
@@ -154,6 +174,10 @@ export const INITIAL_COUPONS: CouponItem[] = [
     validUntil: '2026-06-30',
     status: 'expired',
     scopeLabel: '已过有效期',
+    issuerLevel: 'merchant',
+    issuerName: '云栖山野旅居合作商家（示例商家）',
+    applicableProducts: ['春季赏花主题套餐（示例范围）'],
+    usageTimeLimit: '仅限券面有效期内预订；当前演示状态为已失效。',
   },
 ];
 
@@ -172,6 +196,10 @@ export const CLAIMABLE_PROMO_CATALOG: Record<
     maxDiscount: 420,
     validUntil: '2026-12-31',
     scopeLabel: '密友口令专享',
+    issuerLevel: 'platform',
+    issuerName: '云栖度假平台（演示）',
+    applicableProducts: ['云栖度假全场一价全包套餐'],
+    usageTimeLimit: '领取后在有效期内下单，需满足满 ¥1,500 门槛，最高抵扣 ¥420。',
   },
   VIP200: {
     id: 'cpn-promo-vip200',
@@ -183,6 +211,10 @@ export const CLAIMABLE_PROMO_CATALOG: Record<
     minSpend: 1600,
     validUntil: '2026-12-31',
     scopeLabel: '贵宾权益通用',
+    issuerLevel: 'tenant',
+    issuerName: '云栖精选度假计划（示例租户）',
+    applicableProducts: ['云栖精选度假套餐（示例范围）'],
+    usageTimeLimit: '领取后在有效期内下单，需满足满 ¥1,600 门槛。',
   },
   SEA2026: {
     id: 'cpn-promo-sea2026',
@@ -194,6 +226,10 @@ export const CLAIMABLE_PROMO_CATALOG: Record<
     minSpend: 2200,
     validUntil: '2026-12-31',
     scopeLabel: '山海季限定',
+    issuerLevel: 'merchant',
+    issuerName: '山海度假合作商家（示例商家）',
+    applicableProducts: ['私享度假套餐', '团建套餐', '亲子套餐'],
+    usageTimeLimit: '领取后在有效期内下单，需满足满 ¥2,200 门槛。',
   },
 };
 
@@ -242,13 +278,67 @@ export function calculateCouponDiscount(
   subtotal: number,
   pkg?: PackageItem
 ): { eligible: boolean; reason?: string; discount: number } {
-  const expiryInfo = getCouponExpiryInfo(coupon);
-  if (coupon.status !== 'available' || expiryInfo.isExpired) {
-    return {
-      eligible: false,
-      reason: coupon.status === 'used' ? '已使用' : '已过期',
-      discount: 0,
-    };
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const parseLocalDay = (value?: string): Date | null => {
+    if (!value) return null;
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+    if (!match) return null;
+    const parsed = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return parsed.getFullYear() === Number(match[1]) &&
+      parsed.getMonth() === Number(match[2]) - 1 &&
+      parsed.getDate() === Number(match[3])
+      ? parsed
+      : null;
+  };
+
+  if (coupon.status === 'used') {
+    return { eligible: false, reason: '已使用', discount: 0 };
+  }
+  const validFrom = coupon.validFrom ? parseLocalDay(coupon.validFrom) : null;
+  if (coupon.validFrom && !validFrom) {
+    return { eligible: false, reason: '生效日期信息无效', discount: 0 };
+  }
+  if (validFrom && validFrom > todayStart) {
+    return { eligible: false, reason: `${coupon.validFrom} 起生效`, discount: 0 };
+  }
+  const validUntil = parseLocalDay(coupon.validUntil);
+  if (!validUntil) {
+    return { eligible: false, reason: '有效期信息无效', discount: 0 };
+  }
+  if (coupon.status === 'expired' || validUntil < todayStart) {
+    return { eligible: false, reason: '已过期', discount: 0 };
+  }
+  if (coupon.status !== 'available') {
+    return { eligible: false, reason: '当前不可使用', discount: 0 };
+  }
+
+  if (coupon.applicableProducts?.length) {
+    if (!pkg) {
+      return { eligible: false, reason: '请先选择套餐以核对适用范围', discount: 0 };
+    }
+    const matchesProduct = coupon.applicableProducts.some((scope) => {
+      const rule = scope.trim();
+      if (!rule) return false;
+      // 精确套餐名/ID；自然语言仅支持明确列出的演示规则。
+      if (rule === pkg.id || rule === pkg.title) return true;
+      if (/一价全包/.test(rule)) {
+        return /一价全包/.test(`${pkg.title} ${pkg.subtitle ?? ''} ${pkg.summary}`);
+      }
+      const sceneRule: Record<string, PackageItem['scenes'][number]> = {
+        '亲子主题套餐': 'family',
+        '亲子套餐': 'family',
+        '情侣主题套餐': 'couple',
+        '情侣套餐': 'couple',
+        '私享度假套餐': 'private',
+        '团建套餐': 'team',
+      };
+      const requiredScene = sceneRule[rule];
+      return requiredScene ? pkg.scenes.includes(requiredScene) : false;
+    });
+    if (!matchesProduct) {
+      return { eligible: false, reason: `不适用于「${pkg.title}」`, discount: 0 };
+    }
   }
 
   if (
@@ -262,6 +352,14 @@ export function calculateCouponDiscount(
       reason: `仅限${coupon.scopeLabel}`,
       discount: 0,
     };
+  }
+
+  if (
+    pkg &&
+    coupon.applicableThemes?.length &&
+    !coupon.applicableThemes.includes(pkg.theme)
+  ) {
+    return { eligible: false, reason: '不适用于该度假主题', discount: 0 };
   }
 
   if (subtotal < coupon.minSpend) {

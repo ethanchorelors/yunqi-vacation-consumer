@@ -40,7 +40,7 @@ export const EtiquetteClassroomModule: React.FC<
     if (!selectedPkg) return;
     if (!forceRefresh && cacheByDest[selectedPkg.destination]) return;
     if (!isOnline) {
-      setError('当前处于离线状态，联网后可由 Gemini 生成当地人文礼仪与环保贴士。');
+      setError('当前处于离线状态，联网后可智能生成当地人文礼仪与环保贴士。');
       return;
     }
 
@@ -98,7 +98,7 @@ export const EtiquetteClassroomModule: React.FC<
             出发前读懂在地人文与无痕旅行
           </h2>
           <p className="text-[11px] text-[var(--tx2)] mt-0.5 leading-snug">
-            选择目标产品目的地，由 Gemini 即时生成人文礼仪与生态保护小贴士
+            选择目标产品目的地，即时生成当地人文礼仪与生态保护小贴士
           </p>
         </div>
       </div>

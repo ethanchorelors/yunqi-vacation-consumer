@@ -137,7 +137,7 @@ export const OrderSafetyAlertsCard: React.FC<OrderSafetyAlertsCardProps> = ({
           {loading && (
             <div className="py-2 flex items-center gap-2 text-[11px] font-semibold text-[var(--tx2)]">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--pri-d)]" />
-              <span>Gemini 正在整理目的地安全注意事项...</span>
+              <span>正在整理目的地安全注意事项...</span>
             </div>
           )}
 

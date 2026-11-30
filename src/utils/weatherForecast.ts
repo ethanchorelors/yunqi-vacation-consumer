@@ -1,5 +1,6 @@
 import { PACKAGES } from '../data/resortData';
 import { BookingOrder } from '../types/resort';
+import { isStaticDemo } from './staticDemo';
 
 export type WeatherKind =
   | 'sunny'
@@ -130,14 +131,48 @@ export const DESTINATION_WEATHER_PROFILES: Record<string, DestinationGeoProfile>
 };
 
 export const weatherForecastCache = new Map<string, OpenMeteoDailyPayload>();
+const inFlightForecasts = new Map<string, Promise<OpenMeteoDailyPayload | null>>();
 
-/** 原型模式不访问外部天气服务；未注入本地缓存时由调用方展示季候参考。 */
 export async function fetchDestinationForecast(
   destination: string,
   signal?: AbortSignal
 ): Promise<OpenMeteoDailyPayload | null> {
-  void signal;
-  return weatherForecastCache.get(destination) ?? null;
+  if (isStaticDemo) return null;
+
+  const cached = weatherForecastCache.get(destination);
+  if (cached) return cached;
+
+  const existing = inFlightForecasts.get(destination);
+  if (existing) return existing;
+
+  const geo =
+    DESTINATION_WEATHER_PROFILES[destination] ??
+    DESTINATION_WEATHER_PROFILES['上海'];
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${geo.lat}&longitude=${geo.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,wind_gusts_10m_max,precipitation_sum&timezone=Asia%2FShanghai&past_days=7&forecast_days=16`;
+
+  const reqPromise = fetch(url, { signal })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((json) => {
+      if (!json?.daily?.time) return null;
+      const payload: OpenMeteoDailyPayload = {
+        time: json.daily.time,
+        weather_code: json.daily.weather_code ?? [],
+        temperature_2m_max: json.daily.temperature_2m_max ?? [],
+        temperature_2m_min: json.daily.temperature_2m_min ?? [],
+        wind_speed_10m_max: json.daily.wind_speed_10m_max ?? [],
+        wind_gusts_10m_max: json.daily.wind_gusts_10m_max ?? [],
+        precipitation_sum: json.daily.precipitation_sum ?? [],
+      };
+      weatherForecastCache.set(destination, payload);
+      return payload;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inFlightForecasts.delete(destination);
+    });
+
+  inFlightForecasts.set(destination, reqPromise);
+  return reqPromise;
 }
 
 function parseYmdParts(ymd: string): { y: number; m: number; d: number } | null {

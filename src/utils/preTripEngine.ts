@@ -469,7 +469,6 @@ export interface StepOutfitGuidance {
   layers: string[];
   footwear: string;
   accessories: string[];
-  environmentTip?: string;
   weatherBadge: string;
   source: 'local' | 'ai';
 }

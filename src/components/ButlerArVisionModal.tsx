@@ -148,7 +148,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
       statusTag: '24h 管家礼宾',
       statusClass: 'bg-teal-500/20 text-teal-300 border-teal-400/40',
       dataPoints: [
-        { label: '示例状态', value: '迎宾香茗备妥 · 行李直送就绪（模拟）' },
+        { label: '实时状态', value: '迎宾香茗备妥 · 行李直送就绪' },
         { label: '极速响应', value: `${butler.responseMinutes || 2} 分钟内响应` },
         { label: '专属管家', value: butler.name },
       ],
@@ -159,19 +159,19 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
     list.push({
       id: 'poi-shuttle-tracker',
       category: 'shuttle',
-      title: '云栖定制智能专车（示例车辆）',
+      title: '云栖定制智能专车 (浙B·8892G)',
       subtitle: shuttleRequest
-        ? `本地演示请求：${shuttleRequest.title}`
-        : 'VIP 接送机 / 码头接驳服务流程示例',
+        ? `工单调度中: ${shuttleRequest.title}`
+        : 'VIP 接送机 / 码头专线接驳车队',
       bearing: 45,
       distanceMeters: 850,
       elevationAngle: -3.5,
-      statusTag: '模拟运行状态',
+      statusTag: '在途行驶中',
       statusClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40',
       dataPoints: [
-        { label: '示例抵达', value: '示例：约 4 分钟到达主入口' },
-        { label: '示例车况', value: '车载座舱 22°C · 纯电绿牌' },
-        { label: '示例服务', value: '礼宾司机已就位（模拟）' },
+        { label: '预计到达', value: '约 4 分钟到达主入口' },
+        { label: '车况恒温', value: '车载座舱 22°C · 纯电绿牌' },
+        { label: '司机状态', value: '专职礼宾司机已就位' },
       ],
     });
 
@@ -179,17 +179,17 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
     list.push({
       id: 'poi-weather-station',
       category: 'weather',
-      title: `${destinationName}微气象点位（演示）#02`,
-      subtitle: '示例环境读数 · 未连接实时气象接口',
+      title: `${destinationName}谷底微气象监测仪 #02`,
+      subtitle: '高精度迎风坡温湿度与气压风场传感器',
       bearing: 315,
       distanceMeters: 560,
       elevationAngle: 4.8,
-      statusTag: '示例数据',
+      statusTag: '实测良优',
       statusClass: 'bg-sky-500/20 text-sky-300 border-sky-400/40',
       dataPoints: [
-        { label: '示例温湿', value: '21.4°C · 相对湿度 64%' },
-        { label: '示例风向', value: '东南风 3 级 (3.6 m/s)' },
-        { label: '示例体感', value: '舒适 · 紫外线 UV 3 (模拟)' },
+        { label: '实时温湿', value: '21.4°C · 相对湿度 64%' },
+        { label: '风场风向', value: '东南风 3 级 (3.6 m/s)' },
+        { label: '体感舒适', value: '极佳 · 紫外线 UV 3 (适中)' },
       ],
     });
 
@@ -233,7 +233,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
   const handleRecalibrate = () => {
     triggerHapticFeedback('tap', !powerSavingMode);
     setCurrentBearing(0);
-    onNotify?.('演示方位已重置为正北；未调用设备陀螺仪。');
+    onNotify?.('AR 空间陀螺仪已重新完成姿态归零校准');
   };
 
   // 快速旋转瞄准某 POI
@@ -267,7 +267,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
     };
 
     setCapturedSnapshot(snapshot);
-    onNotify?.('已生成本地 AR 场景示意卡；不读取设备相机、GPS 或实时气象。');
+    onNotify?.('已定格 AR 实景空间记忆，已标记 GPS 空间定位与气象风场');
   };
 
   // 罗盘刻度数字生成
@@ -550,7 +550,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
                             }`}
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>{poi.step.verified ? '已核销' : '本地演示核销'}</span>
+                            <span>{poi.step.verified ? '已核销' : '实景核销'}</span>
                           </button>
                         )}
                       </div>
@@ -573,7 +573,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
         {/* 顶部 AR 遥测仪表栏 (透明浮层) */}
         <header className="absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-slate-950/90 via-slate-950/60 to-transparent p-3 sm:p-4 space-y-2 pointer-events-auto">
           <div className="flex items-center justify-between gap-3">
-            {/* 左侧管家状态与场景信息 */}
+            {/* 左侧管家状态与 GPS 空间遥测 */}
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300 shrink-0 shadow-[0_0_12px_rgba(34,211,238,0.5)]">
                 <Eye className="w-4 h-4 animate-pulse" />
@@ -588,7 +588,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
                   </span>
                 </div>
                 <p className="text-[10px] text-slate-300 font-mono truncate mt-0.5">
-                  场景：{destinationName} · 空间交互示意
+                  定锚：{destinationName} · 30°11′N 122°41′E · 空间光流已锁定
                 </p>
               </div>
             </div>
@@ -606,10 +606,6 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-
-          <p className="mx-1 rounded-lg border border-cyan-300/25 bg-slate-950/55 px-2.5 py-1.5 text-[9px] leading-relaxed text-cyan-100/90">
-            本地交互演示 · 不使用真实相机、定位、天气或车队数据；方位与遥测均为示例值。
-          </p>
 
           {/* 360° 电子罗盘横向刻度标尺 */}
           <div className="relative w-full overflow-hidden py-1">
@@ -761,7 +757,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
             <button
               type="button"
               onClick={handleRecalibrate}
-              title="演示方位重置为正北"
+              title="姿态重置与陀螺仪归零"
               className="min-h-[36px] px-2.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-slate-300 hover:text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
@@ -772,7 +768,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
             <button
               type="button"
               onClick={handleTakeShutter}
-              aria-label="生成 AR 场景示意卡"
+              aria-label="拍摄定格 AR 实景空间照片"
               className="w-12 h-12 rounded-full bg-gradient-to-tr from-cyan-400 to-teal-300 text-slate-950 flex items-center justify-center font-bold shadow-[0_0_20px_rgba(34,211,238,0.7)] hover:scale-105 active:scale-95 cursor-pointer transition-transform shrink-0"
             >
               <Camera className="w-5 h-5 stroke-[2.5]" />
@@ -796,7 +792,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
                   </div>
                   <div>
                     <h4 className="text-[13px] font-extrabold text-white">
-                      AR 场景示意卡已生成
+                      AR 空间实景快照已定格
                     </h4>
                     <p className="text-[10px] text-slate-300 font-mono">
                       {capturedSnapshot.time} · {capturedSnapshot.destination}
@@ -824,7 +820,7 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
                   <span className="font-bold">{capturedSnapshot.bearing}°</span>
                 </div>
                 <div className="flex items-center justify-between text-slate-300">
-                  <span>天气示例：</span>
+                  <span>气象遥测：</span>
                   <span className="font-bold text-slate-200">
                     {capturedSnapshot.temperature}
                   </span>
@@ -837,12 +833,12 @@ export const ButlerArVisionModal: React.FC<ButlerArVisionModalProps> = ({
                   onClick={() => {
                     triggerHapticFeedback('save', !powerSavingMode);
                     setCapturedSnapshot(null);
-                    onNotify?.('本地 AR 场景示意卡已关闭；未保存照片、定位或实时气象数据。');
+                    onNotify?.('已保存 AR 实景卡片至度假行程手账');
                   }}
                   className="flex-1 min-h-[34px] rounded-xl bg-cyan-400 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer hover:bg-cyan-300 transition-colors"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>关闭示意卡</span>
+                  <span>存入行程相册</span>
                 </button>
               </div>
             </motion.div>

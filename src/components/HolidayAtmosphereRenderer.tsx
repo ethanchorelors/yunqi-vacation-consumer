@@ -10,6 +10,7 @@ interface HolidayAtmosphereRendererProps {
   autoStatutoryHoliday: HolidaySpec | null;
   accentTheme: ThemeKey;
   powerSavingMode?: boolean;
+  showBanner?: boolean;
 }
 
 interface Particle {
@@ -30,6 +31,7 @@ export const HolidayAtmosphereRenderer: React.FC<
   autoStatutoryHoliday,
   accentTheme,
   powerSavingMode = false,
+  showBanner = true,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const themeSwatch = THEME_LIBRARY[accentTheme]?.swatch ?? '#10786c';
@@ -225,37 +227,39 @@ export const HolidayAtmosphereRenderer: React.FC<
           document.body
         )}
 
-      {/* 节日氛围轻量提示条（日常自动隐藏，节假日或设置预览时展示） */}
-      <section
-        aria-label="节日氛围"
-        className="rounded-2xl bg-[var(--card)] border border-[var(--line)] px-3.5 py-2.5 flex items-center justify-between gap-2"
-      >
-        <div className="min-w-0 space-y-0.5">
-          <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--tx)]">
-            {activeHoliday.particleKind === 'moon' ? (
-              <Moon className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            ) : (
-              <CalendarHeart
-                className="w-3.5 h-3.5 shrink-0"
-                style={{ color: activeHoliday.primaryColor }}
-              />
-            )}
-            <span className="truncate">
-              {activeHoliday.shortLabel} · 法定假日氛围已开启
-            </span>
+      {/* 节日氛围轻量提示条（可按场景隐藏） */}
+      {showBanner && (
+        <section
+          aria-label="节日氛围"
+          className="rounded-2xl bg-[var(--card)] border border-[var(--line)] px-3.5 py-2.5 flex items-center justify-between gap-2"
+        >
+          <div className="min-w-0 space-y-0.5">
+            <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--tx)]">
+              {activeHoliday.particleKind === 'moon' ? (
+                <Moon className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              ) : (
+                <CalendarHeart
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: activeHoliday.primaryColor }}
+                />
+              )}
+              <span className="truncate">
+                {activeHoliday.shortLabel} · 法定假日氛围已开启
+              </span>
+            </div>
+            <p className="text-[11px] text-[var(--tx2)] truncate">
+              {activeHoliday.greeting} · 已联动「{THEME_LIBRARY[accentTheme].name}」主题色
+            </p>
           </div>
-          <p className="text-[11px] text-[var(--tx2)] truncate">
-            {activeHoliday.greeting} · 已联动「{THEME_LIBRARY[accentTheme].name}」主题色
-          </p>
-        </div>
 
-        {autoStatutoryHoliday && (
-          <span
-            className="w-2 h-2 rounded-full shrink-0"
-            style={{ backgroundColor: themeSwatch }}
-          />
-        )}
-      </section>
+          {autoStatutoryHoliday && (
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: themeSwatch }}
+            />
+          )}
+        </section>
+      )}
     </>
   );
 };

@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   BarChart3,
-  Bell,
   Bookmark,
   Bot,
   Building2,
@@ -13,11 +12,15 @@ import {
   ChevronRight,
   ClipboardList,
   Clock,
+  Cloud,
+  CloudCheck,
   Coins,
   CreditCard,
   FileCheck2,
   Film,
   GitBranch,
+  LogIn,
+  LogOut,
   MapPin,
   MoreHorizontal,
   Phone,
@@ -46,6 +49,11 @@ import {
   buildOrderSettlementChain,
   getOrderInvoiceableInfo,
 } from '../data/w2AccountData';
+import {
+  loadDirectPackageReviews,
+  PackageReviewItem,
+  REVIEWS_UPDATED_EVENT,
+} from '../data/packageReviewsData';
 import { PACKAGES, THEME_LIBRARY } from '../data/resortData';
 import {
   BookingOrder,
@@ -70,6 +78,7 @@ import {
   RadarDimensionPoint,
   ResortRatingRadarChart,
 } from './ResortRatingRadarChart';
+import { ServiceActivityPanel } from './ServiceActivityPanel';
 import { TravelFootprintMap } from './TravelFootprintMap';
 import { VacationMemoryModal } from './VacationMemoryModal';
 import { APPLE_SPRING_SNAPPY } from '../utils/motionPrimitives';
@@ -125,7 +134,13 @@ interface ProfileViewProps {
   onDeleteInvoiceTitle?: (id: string) => void;
   onSetDefaultInvoiceTitle?: (id: string) => void;
   onNotify: (msg: string, tone?: 'default' | 'warning') => void;
-  onSelectPackage: (pkg: PackageItem) => void;
+  onSelectPackage: (
+    pkg: PackageItem,
+    preferredDate?: string,
+    bookedOrderOrGuests?: BookingOrder | string,
+    explicitGuests?: string,
+    initialTab?: 'details' | 'reviews'
+  ) => void;
   onToggleSave?: (pkgId: string, originRect?: DOMRect) => void;
   onSharePoster?: (pkg: PackageItem) => void;
   onGoToItinerary: (orderId?: string) => void;
@@ -139,6 +154,18 @@ interface ProfileViewProps {
   onDeleteOrder?: (orderId: string) => void;
   onOpenReview?: (orderId: string) => void;
   onClaimCouponCode?: (code: string) => boolean;
+  cloudUser?: {
+    uid: string;
+    displayName: string;
+    email: string;
+    photoURL?: string;
+  } | null;
+  authReady?: boolean;
+  cloudSyncing?: boolean;
+  cloudSyncedAt?: string | null;
+  onGoogleSignIn?: () => void;
+  onGoogleSignOut?: () => void;
+  onManualCloudSync?: () => void;
 }
 
 const TEAM_PROPOSALS_STORAGE_KEY = 'yunqi_team_proposals_v1';
@@ -159,21 +186,11 @@ function loadInitialTeamProposals(): TeamBuildingProposal[] {
 
 const clampScore = (val: number) => Math.min(5, Math.max(1, Number(val.toFixed(1))));
 
-const DEMO_ORDER_STAGE_LABELS: Record<BookingOrder['status'], string> = {
-  pending_payment: '待确认演示 · 未扣款',
-  active: '演示进行中 · 未锁库存',
-  completed: '演示流程完成',
-  cancelled: '演示已结束 · 未发生交易',
-  refunding: '演示售后处理中',
-  refunded: '演示流程结束 · 未发生实际退款',
-};
-
 export const ProfileView: React.FC<ProfileViewProps> = ({
   bookings,
   savedPackageIds,
   coupons = [],
   pointsBalance = 0,
-  unreadNotificationsCount = 0,
   travelersCount = 0,
   issuedInvoicesCount = 0,
   invoiceableOrdersCount = 0,
@@ -189,7 +206,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   itineraryLocale = 'zh',
   enterpriseOpenTrigger = 0,
   onOpenSettings,
-  onOpenNotifications,
   onOpenTravelers,
   onOpenInvoiceModal,
   onOpenButlerModal,
@@ -211,6 +227,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onDeleteOrder,
   onOpenReview,
   onClaimCouponCode,
+  cloudUser = null,
+  authReady = true,
+  cloudSyncing = false,
+  cloudSyncedAt = null,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  onManualCloudSync,
 }) => {
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [enterpriseDrawerOpen, setEnterpriseDrawerOpen] = useState(false);
@@ -253,6 +276,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
     onOpenRefundModal?.(order);
   };
+
+  const [directReviews, setDirectReviews] = useState<PackageReviewItem[]>(
+    loadDirectPackageReviews
+  );
+  useEffect(() => {
+    const refresh = () => setDirectReviews(loadDirectPackageReviews());
+    window.addEventListener(REVIEWS_UPDATED_EVENT, refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener(REVIEWS_UPDATED_EVENT, refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -370,10 +406,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     0
   );
 
-  // 聚合用户历史度假订单与已提交评价，生成「服务、环境、设施、性价比」平均维度分
+  // 聚合用户历史度假订单与已提交评价（含详情页直评），生成「服务、环境、设施、性价比」平均维度分
   const radarDimensions = useMemo<RadarDimensionPoint[]>(() => {
     const sample = nonCancelledBookings;
-    if (sample.length === 0) {
+    const reviewedOrderIds = new Set(
+      sample.filter((o) => Boolean(o.review)).map((o) => o.id)
+    );
+    const unlinkedDirectReviews = directReviews.filter(
+      (rev) => !rev.linkedOrderId || !reviewedOrderIds.has(rev.linkedOrderId)
+    );
+
+    if (sample.length === 0 && unlinkedDirectReviews.length === 0) {
       return [
         { key: 'service', label: '服务', value: 4.8, benchmark: 4.6, note: '管家与一码核销履约稳定' },
         { key: 'environment', label: '环境', value: 4.9, benchmark: 4.7, note: '自然景观与私密选址优秀' },
@@ -391,6 +434,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       const pkg = PACKAGES.find((p) => p.id === order.packageId);
       const base = order.review?.rating ?? pkg?.rating ?? 4.8;
       const tags = order.review?.tags ?? [];
+      const dims = order.review?.dimensions;
 
       const hasSteward = pkg?.services.some((s) => s.category === '管家');
       const discountRatio =
@@ -409,13 +453,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         ((pkg?.serviceCount ?? 6) >= 8 ? 0.04 : -0.1);
       const valBoost = discountRatio >= 0.25 ? 0.1 : -0.05;
 
-      svcTotal += clampScore(base + svcBoost);
-      envTotal += clampScore(base + envBoost);
-      facTotal += clampScore(base + facBoost);
+      svcTotal += clampScore(dims?.service ?? base + svcBoost);
+      envTotal += clampScore(dims?.environment ?? base + envBoost);
+      facTotal += clampScore(dims?.facilities ?? base + facBoost);
       valTotal += clampScore(base + valBoost);
     });
 
-    const n = sample.length;
+    unlinkedDirectReviews.forEach((rev) => {
+      const pkg = PACKAGES.find((p) => p.id === rev.packageId);
+      const discountRatio =
+        pkg?.originalPrice && pkg.originalPrice > pkg.price
+          ? (pkg.originalPrice - pkg.price) / pkg.originalPrice
+          : 0.24;
+      const valBoost = discountRatio >= 0.25 ? 0.1 : -0.05;
+      svcTotal += clampScore(rev.dimensions.service);
+      envTotal += clampScore(rev.dimensions.environment);
+      facTotal += clampScore(rev.dimensions.facilities);
+      valTotal += clampScore(rev.rating + valBoost);
+    });
+
+    const n = sample.length + unlinkedDirectReviews.length;
     return [
       {
         key: 'service',
@@ -446,38 +503,136 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         note: '一价全包组合相对单项预订省费比例',
       },
     ];
-  }, [nonCancelledBookings]);
+  }, [nonCancelledBookings, directReviews]);
 
   return (
     <div className="w-full min-w-0 py-4 space-y-6">
       {/* 个人名片 */}
       <section className="bg-[var(--card)] border border-[var(--line)] rounded-3xl p-4 space-y-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-[var(--pri-d)] flex items-center justify-center text-white text-lg font-extrabold shrink-0">
-            林
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <h1 className="text-base font-extrabold text-[var(--tx)] truncate">
-                林栖 · 云栖会员
-              </h1>
-              {vacationPersona && (
-                <span className="text-[11px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)] truncate shrink-0">
-                  · {vacationPersona.personaTag}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            {cloudUser?.photoURL ? (
+              <img
+                src={cloudUser.photoURL}
+                alt={cloudUser.displayName}
+                referrerPolicy="no-referrer"
+                className="w-12 h-12 rounded-2xl object-cover border border-[var(--line)] shrink-0"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-[var(--pri-d)] flex items-center justify-center text-white text-lg font-extrabold shrink-0">
+                {cloudUser?.displayName?.slice(0, 1) || '林'}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h1 className="text-base font-extrabold text-[var(--tx)] truncate">
+                  {cloudUser ? `${cloudUser.displayName} · 云栖会员` : '林栖 · 云栖会员'}
+                </h1>
+                {vacationPersona && (
+                  <span className="text-[11px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)] truncate shrink-0">
+                    · {vacationPersona.personaTag}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-[var(--tx2)] mt-0.5 tabular-nums flex flex-wrap items-center gap-x-2">
+                <span>
+                  已核销 {verifiedStepsCount} 项 · 累计度假 ¥{totalOrdersAmount.toLocaleString()}
                 </span>
-              )}
+                <span className="inline-flex items-center gap-1 font-extrabold text-emerald-700 dark:text-emerald-300">
+                  <Coins className="w-3 h-3 shrink-0" />
+                  <span>{pointsBalance.toLocaleString()} 积分</span>
+                </span>
+              </p>
             </div>
-            <p className="text-[11px] text-[var(--tx2)] mt-0.5 tabular-nums flex flex-wrap items-center gap-x-2">
-              <span>
-                已核销 {verifiedStepsCount} 项 · 累计度假 ¥{totalOrdersAmount.toLocaleString()}
-              </span>
-              <span className="inline-flex items-center gap-1 font-extrabold text-emerald-700 dark:text-emerald-300">
-                <Coins className="w-3 h-3 shrink-0" />
-                <span>{pointsBalance.toLocaleString()} 积分</span>
-              </span>
-            </p>
           </div>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="打开偏好设置"
+              title={
+                powerSavingMode
+                  ? '偏好设置 · 省电中'
+                  : isDarkMode
+                  ? '偏好设置 · 深色模式'
+                  : '偏好设置'
+              }
+              className="w-9 h-9 rounded-xl bg-[var(--bg)] border border-[var(--line)] text-[var(--tx2)] hover:text-[var(--pri-d)] flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          )}
         </div>
+
+        {/* 云端账号登录与跨设备同步栏 */}
+        {onGoogleSignIn && (
+          <div className="px-3 py-2.5 rounded-2xl bg-[var(--bg)] border border-[var(--line2)] flex flex-wrap items-center justify-between gap-2">
+            {cloudUser ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <CloudCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-extrabold text-[var(--tx)] truncate">
+                      {cloudUser.email || cloudUser.displayName}
+                    </div>
+                    <div className="text-[10px] text-[var(--tx3)] tabular-nums">
+                      {cloudSyncing
+                        ? '正在同步云端行程与资产...'
+                        : cloudSyncedAt
+                        ? `云端已同步 · ${cloudSyncedAt}`
+                        : '云端跨设备自动同步已开启'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onManualCloudSync && (
+                    <button
+                      type="button"
+                      disabled={cloudSyncing}
+                      onClick={onManualCloudSync}
+                      className="min-h-[30px] px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--line)] text-[10.5px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)] hover:bg-[var(--pri-xl)]/50 disabled:opacity-50 cursor-pointer"
+                    >
+                      {cloudSyncing ? '同步中' : '立即同步'}
+                    </button>
+                  )}
+                  {onGoogleSignOut && (
+                    <button
+                      type="button"
+                      onClick={onGoogleSignOut}
+                      className="min-h-[30px] px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--line)] text-[10.5px] font-bold text-[var(--tx2)] hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <LogOut className="w-3 h-3" />
+                      <span>退出</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Cloud className="w-4 h-4 text-[var(--pri-d)] dark:text-[var(--pri)] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-extrabold text-[var(--tx)]">
+                      云端跨设备备份
+                    </div>
+                    <div className="text-[10px] text-[var(--tx3)] truncate">
+                      绑定 Google 账号，多端保存订单、出行人、抬头与积分
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!authReady || cloudSyncing}
+                  onClick={onGoogleSignIn}
+                  className="min-h-[32px] px-3 py-1 rounded-full bg-[var(--pri-d)] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60 cursor-pointer shadow-xs"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>{cloudSyncing ? '连接中...' : 'Google 登录同步'}</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-3 gap-2 text-[11px]">
           <button
@@ -512,124 +667,83 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </div>
 
-        {(onOpenNotifications ||
-          onOpenTravelers ||
-          onOpenInvoiceModal ||
-          onOpenButlerModal) && (
-          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--line2)] text-[11px]">
-            {onOpenButlerModal && (
-              <button
-                type="button"
-                onClick={() => onOpenButlerModal()}
-                className="min-h-[52px] px-2.5 py-2 rounded-xl bg-[var(--pri-xl)]/65 hover:bg-[var(--pri-xl)] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
-              >
-                <span className="inline-flex items-center gap-1 font-extrabold text-[var(--pri-d)] dark:text-[var(--pri)]">
-                  <Bot className="w-3.5 h-3.5 shrink-0" />
-                  <span>智能管家</span>
-                </span>
-                <span className="text-[10px] text-[var(--tx2)] tabular-nums">
-                  {(() => {
-                    const activeReqCount = butlerRequests.filter(
-                      (r) =>
-                        r.status !== 'completed' && r.status !== 'cancelled'
-                    ).length;
-                    const primaryOrder =
-                      bookings.find((b) => b.status === 'active') ?? bookings[0];
-                    const butler = resolveButlerForContext({
-                      order: primaryOrder,
-                    });
-                    return activeReqCount > 0
-                      ? `${butler.name}值守 · ${activeReqCount} 单处理中`
-                      : `${butler.name} · ${butler.responseMinutes}分钟响应`;
-                  })()}
-                </span>
-              </button>
-            )}
-            {onOpenNotifications && (
-              <button
-                type="button"
-                onClick={onOpenNotifications}
-                className="min-h-[52px] px-2 py-2 rounded-xl bg-[var(--bg)] hover:bg-[var(--pri-xl)]/50 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
-              >
-                <span className="inline-flex items-center gap-1 font-extrabold text-[var(--tx)]">
-                  <Bell className="w-3.5 h-3.5 text-[var(--pri-d)] dark:text-[var(--pri)]" />
-                  <span>消息中心</span>
-                </span>
-                <span
-                  className={`text-[10px] tabular-nums ${
-                    unreadNotificationsCount > 0
-                      ? 'font-extrabold text-[var(--acc)]'
-                      : 'text-[var(--tx3)]'
-                  }`}
-                >
-                  {unreadNotificationsCount > 0
-                    ? `${unreadNotificationsCount} 条未读`
-                    : '全部已读'}
-                </span>
-              </button>
-            )}
-            {onOpenTravelers && (
-              <button
-                type="button"
-                onClick={onOpenTravelers}
-                className="min-h-[52px] px-2 py-2 rounded-xl bg-[var(--bg)] hover:bg-[var(--pri-xl)]/50 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
-              >
-                <span className="inline-flex items-center gap-1 font-extrabold text-[var(--tx)]">
-                  <Users className="w-3.5 h-3.5 text-[var(--pri-d)] dark:text-[var(--pri)]" />
-                  <span>常用出行人</span>
-                </span>
-                <span className="text-[10px] text-[var(--tx3)] tabular-nums">
-                  {travelersCount} 位档案
-                </span>
-              </button>
-            )}
-            {onOpenInvoiceModal && (
-              <button
-                type="button"
-                onClick={() => onOpenInvoiceModal()}
-                className="min-h-[52px] px-2 py-2 rounded-xl bg-[var(--bg)] hover:bg-[var(--pri-xl)]/50 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
-              >
-                <span className="inline-flex items-center gap-1 font-extrabold text-[var(--tx)]">
-                  <Receipt className="w-3.5 h-3.5 text-[var(--pri-d)] dark:text-[var(--pri)]" />
-                  <span>个人发票</span>
-                </span>
-                <span className="text-[10px] text-[var(--tx3)] tabular-nums">
-                  {invoiceableOrdersCount > 0
-                    ? `${invoiceableOrdersCount} 单可开`
-                    : `已开 ${issuedInvoicesCount} 份`}
-                </span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {onOpenSettings && (
+        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--line2)] text-[11px]">
+          {onOpenButlerModal && (
+            <button
+              type="button"
+              onClick={() => onOpenButlerModal()}
+              className="min-h-[52px] px-2.5 py-2 rounded-xl bg-[var(--pri-xl)]/65 hover:bg-[var(--pri-xl)] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
+            >
+              <span className="inline-flex items-center gap-1 font-extrabold text-[var(--pri-d)] dark:text-[var(--pri)]">
+                <Bot className="w-3.5 h-3.5 shrink-0" />
+                <span>智能管家</span>
+              </span>
+              <span className="text-[10px] text-[var(--tx2)] tabular-nums">
+                {(() => {
+                  const activeReqCount = butlerRequests.filter(
+                    (r) =>
+                      r.status !== 'completed' && r.status !== 'cancelled'
+                  ).length;
+                  const primaryOrder =
+                    bookings.find((b) => b.status === 'active') ?? bookings[0];
+                  const butler = resolveButlerForContext({
+                    order: primaryOrder,
+                  });
+                  return activeReqCount > 0
+                    ? `${butler.name}值守 · ${activeReqCount} 单处理中`
+                    : `${butler.name} · ${butler.responseMinutes}分钟响应`;
+                })()}
+              </span>
+            </button>
+          )}
+          {onOpenTravelers && (
+            <button
+              type="button"
+              onClick={onOpenTravelers}
+              className="min-h-[52px] px-2 py-2 rounded-xl bg-[var(--bg)] hover:bg-[var(--pri-xl)]/50 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
+            >
+              <span className="inline-flex items-center gap-1 font-extrabold text-[var(--tx)]">
+                <Users className="w-3.5 h-3.5 text-[var(--pri-d)] dark:text-[var(--pri)]" />
+                <span>常用出行人</span>
+              </span>
+              <span className="text-[10px] text-[var(--tx3)] tabular-nums">
+                {travelersCount} 位实名档案
+              </span>
+            </button>
+          )}
+          {onOpenInvoiceModal && (
+            <button
+              type="button"
+              onClick={() => onOpenInvoiceModal()}
+              className="min-h-[52px] px-2 py-2 rounded-xl bg-[var(--bg)] hover:bg-[var(--pri-xl)]/50 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
+            >
+              <span className="inline-flex items-center gap-1 font-extrabold text-[var(--tx)]">
+                <Receipt className="w-3.5 h-3.5 text-[var(--pri-d)] dark:text-[var(--pri)]" />
+                <span>发票与抬头</span>
+              </span>
+              <span className="text-[10px] text-[var(--tx3)] tabular-nums">
+                {invoiceableOrdersCount > 0
+                  ? `${invoiceableOrdersCount} 单可开 · ${invoiceTitles.length} 抬头`
+                  : `已开 ${issuedInvoicesCount} 份 · ${invoiceTitles.length} 抬头`}
+              </span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={onOpenSettings}
-            className="w-full min-h-[44px] pt-3 border-t border-[var(--line2)] flex items-center justify-between gap-2 text-left cursor-pointer group"
+            onClick={() => setEnterpriseDrawerOpen(true)}
+            className="min-h-[52px] px-2 py-2 rounded-xl bg-[var(--bg)] hover:bg-[var(--pri-xl)]/50 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-[var(--pri-xl)] text-[var(--pri-d)] dark:text-[var(--pri)] flex items-center justify-center shrink-0">
-                <SlidersHorizontal className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-extrabold text-[var(--tx)]">
-                  偏好设置
-                </div>
-                <p className="text-[10.5px] text-[var(--tx3)] truncate">
-                  {powerSavingMode
-                    ? '智能省电中（强制暗黑）'
-                    : isDarkMode
-                    ? '全局深色主题'
-                    : '浅色主题'}{' '}
-                  · {itineraryLocale === 'en' ? 'English' : '中文'} · 礼仪速查
-                </p>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-[var(--tx3)] group-hover:text-[var(--pri)] shrink-0" />
+            <span className="inline-flex items-center gap-1 font-extrabold text-[var(--tx)]">
+              <Building2 className="w-3.5 h-3.5 text-[var(--pri-d)] dark:text-[var(--pri)]" />
+              <span>企业团建与福利</span>
+            </span>
+            <span className="text-[10px] text-[var(--tx3)] tabular-nums">
+              {submittedProposals.length > 0
+                ? `${submittedProposals.length} 份定制方案`
+                : 'AI 定制 · 员工兑码'}
+            </span>
           </button>
-        )}
+        </div>
 
         {/* 我的优惠券入口：平滑定位至专属优惠券模块 */}
         <button
@@ -663,79 +777,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {unclaimedPromoCodes.length > 0
                   ? `预订立减自动匹配 · 另有 ${unclaimedPromoCodes.length} 张口令券待领取`
                   : '预订立减自动匹配 · 支持口令兑换与退订自动返还'}
-              </p>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[var(--tx3)] group-hover:text-[var(--pri)] shrink-0" />
-        </button>
-
-        {/* 发票抬头管理入口：平滑定位至个人发票抬头增删改查模块 */}
-        <button
-          type="button"
-          onClick={() => {
-            document
-              .getElementById('profile-invoice-titles')
-              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }}
-          className="w-full min-h-[44px] pt-3 border-t border-[var(--line2)] flex items-center justify-between gap-2 text-left cursor-pointer group"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[var(--pri-xl)] text-[var(--pri-d)] dark:text-[var(--pri)] flex items-center justify-center shrink-0">
-              <Receipt className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-xs font-extrabold text-[var(--tx)] truncate">
-                  发票抬头管理
-                </span>
-                <span className="text-[10.5px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)] tabular-nums shrink-0">
-                  · {invoiceTitles.length} 个常用抬头
-                </span>
-                {invoiceableOrdersCount > 0 && (
-                  <span className="text-[10.5px] font-bold text-[var(--acc)] tabular-nums shrink-0">
-                    · {invoiceableOrdersCount} 单可开票
-                  </span>
-                )}
-              </div>
-              <p className="text-[10.5px] text-[var(--tx3)] truncate">
-                {(() => {
-                  const defaultTitle =
-                    invoiceTitles.find((t) => t.isDefault) ?? invoiceTitles[0];
-                  return defaultTitle
-                    ? `默认：${defaultTitle.name}（${
-                        defaultTitle.titleType === 'company' ? '企业' : '个人'
-                      }）· 支持增删改查`
-                    : '添加个人或企业抬头，完成订单一键申请开票';
-                })()}
-              </p>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[var(--tx3)] group-hover:text-[var(--pri)] shrink-0" />
-        </button>
-
-        {/* 统一企业级入口：整合 AI 方案定制、预算测算、员工福利发码与已提交方案 */}
-        <button
-          type="button"
-          onClick={() => setEnterpriseDrawerOpen(true)}
-          className="w-full min-h-[44px] pt-3 border-t border-[var(--line2)] flex items-center justify-between gap-2 text-left cursor-pointer group"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[var(--pri-xl)] text-[var(--pri-d)] dark:text-[var(--pri)] flex items-center justify-center shrink-0">
-              <Building2 className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-xs font-extrabold text-[var(--tx)] truncate">
-                  企业团建与员工福利
-                </span>
-                {submittedProposals.length > 0 && (
-                  <span className="text-[10.5px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)] tabular-nums shrink-0">
-                    · {submittedProposals.length} 份方案
-                  </span>
-                )}
-              </div>
-              <p className="text-[10.5px] text-[var(--tx3)] truncate">
-                AI 方案定制 · 预算测算 · 对公发码与员工兑换
               </p>
             </div>
           </div>
@@ -836,7 +877,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 const isPendingPay = order.status === 'pending_payment';
                 const isRefunding = order.status === 'refunding';
                 const isRefunded = order.status === 'refunded';
-                const isDemoOrder = Boolean(order.isDemoOrder);
                 const isCancelled = order.status === 'cancelled' || isRefunded;
                 const isCompleted = isOrderCompleted(order);
                 const totalSteps = order.steps.length;
@@ -921,18 +961,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     >
                       <span>
                         {isNewlyActivated
-                          ? isDemoOrder ? '演示已确认 · 未锁库存' : '已生效 · 凭证已签发'
+                          ? '已生效 · 凭证已签发'
                           : isPendingPay
-                          ? isDemoOrder ? '待确认演示' : '待支付'
+                          ? '待支付'
                           : isRefunding
-                          ? isDemoOrder ? '演示售后处理中' : '退款处理中'
+                          ? '退款处理中'
                           : isRefunded
-                          ? isDemoOrder ? '演示流程已结束' : '已退款'
+                          ? '已退款'
                           : isCancelled
-                          ? isDemoOrder ? '演示已结束' : '已取消'
+                          ? '已取消'
                           : isCompleted
-                          ? isDemoOrder ? '演示节点已标记' : '已完成'
-                          : isDemoOrder ? '演示待出行 · 未锁库存' : '待出行'}
+                          ? '已完成'
+                          : '待出行'}
                       </span>
                       <ChevronRight className="w-3.5 h-3.5 opacity-70 shrink-0" />
                     </button>
@@ -947,7 +987,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     >
                       <div className="flex items-center gap-1.5 font-bold">
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                        <span>{isDemoOrder ? '演示通行码样式 · 不可核销' : '数字核销凭证已就绪'}</span>
+                        <span>数字核销凭证已就绪</span>
                       </div>
                       <span className="font-mono text-[10.5px] font-extrabold text-emerald-700 dark:text-emerald-300">
                         {order.qrPassCode || 'YQ-PASS-OK'}
@@ -969,11 +1009,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
                       {order.couponDiscount && order.couponDiscount > 0 ? (
                         <span className="text-[10px] font-bold text-[var(--acc)]">
-                          {isDemoOrder ? '优惠预览' : '券减'}¥{order.couponDiscount.toLocaleString()}
+                          券减¥{order.couponDiscount.toLocaleString()}
                         </span>
                       ) : null}
                       <span className="text-xs font-extrabold text-[var(--tx)]">
-                        {isDemoOrder ? '演示 ¥' : '¥'}{order.totalPrice.toLocaleString()}
+                        ¥{order.totalPrice.toLocaleString()}
                       </span>
                     </div>
                   </div>
@@ -981,7 +1021,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {!isCancelled && !isPendingPay && totalSteps > 0 && (
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-[10.5px] text-[var(--tx3)] tabular-nums">
-                        <span>{isDemoOrder ? '演示服务进度' : '全包服务核销进度'}</span>
+                        <span>全包服务核销进度</span>
                         <span className="font-bold text-[var(--tx2)]">
                           {verifiedSteps}/{totalSteps} 项
                         </span>
@@ -1002,7 +1042,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   )}
 
                   {isCompleted &&
-                    !isDemoOrder &&
                     !isCancelled &&
                     !isRefunding &&
                     (() => {
@@ -1043,7 +1082,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         style={{ backgroundColor: 'var(--acc)' }}
                       >
                         <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isDemoOrder ? '继续演示流程' : '立即支付'}</span>
+                        <span>立即支付</span>
                       </button>
                     )}
 
@@ -1057,15 +1096,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         className="min-h-[38px] px-3 py-1.5 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Scale className="w-3.5 h-3.5 shrink-0" />
-                        <span>
-                          {isDemoOrder
-                            ? isRefunding ? '演示售后进度' : '查看演示记录'
-                            : isRefunding ? '退款进度' : '退款明细'}
-                        </span>
+                        <span>{isRefunding ? '退款进度' : '退款明细'}</span>
                       </button>
                     )}
 
-                    {!isDemoOrder && onOpenInvoiceModal &&
+                    {onOpenInvoiceModal &&
                       (getOrderInvoiceableInfo(order).eligible ||
                         order.invoiceRecord) && (
                         <button
@@ -1101,7 +1136,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           className="min-h-[38px] px-3 py-1.5 rounded-full bg-[var(--pri-xl)] text-[var(--pri-d)] dark:text-[var(--pri)] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <QrCode className="w-3.5 h-3.5 shrink-0" />
-                          <span>{isDemoOrder ? '演示码样式' : '核销码'}</span>
+                          <span>核销码</span>
                         </button>
                       )}
 
@@ -1522,6 +1557,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         )}
       </section>
 
+      {/* 服务交互活跃度（D3.js 过去 7 天管家请求类型、响应时长与评价情绪走势） */}
+      <ServiceActivityPanel
+        butlerRequests={butlerRequests}
+        bookings={bookings}
+        directReviews={directReviews}
+        onOpenButlerModal={onOpenButlerModal}
+      />
+
       {/* 度假足迹地图与路线轨迹视频生成器 */}
       <TravelFootprintMap
         bookings={bookings}
@@ -1543,9 +1586,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <span>度假记忆生成器</span>
             </div>
             <p className="text-[11px] text-[var(--tx2)] mt-1 leading-relaxed">
-              调用 Gemini 分析您 {nonCancelledBookings.length} 笔行程与{' '}
+              智能分析您 {nonCancelledBookings.length} 笔行程与{' '}
               {nonCancelledBookings.reduce((s, b) => s + (b.photos?.length ?? 0), 0)}{' '}
-              张旅拍照片，自动合成带模拟原声配乐的动态幻灯片视频并生成分享链接。
+              张旅拍照片，自动合成带原声配乐的动态幻灯片短片并生成分享链接。
             </p>
           </div>
         </div>
@@ -1589,6 +1632,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 onToggleSave={onToggleSave}
                 onSharePoster={onSharePoster}
                 onSelect={onSelectPackage}
+                onOpenReviews={(p) =>
+                  onSelectPackage(p, undefined, undefined, undefined, 'reviews')
+                }
               />
             ))}
           </div>
@@ -1703,7 +1749,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 const isPendingPay = detailOrder.status === 'pending_payment';
                 const isRefunding = detailOrder.status === 'refunding';
                 const isRefunded = detailOrder.status === 'refunded';
-                const isDemoOrder = Boolean(detailOrder.isDemoOrder);
                 const isCancelled =
                   detailOrder.status === 'cancelled' || isRefunded;
                 const isCompleted = isOrderCompleted(detailOrder);
@@ -1745,16 +1790,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             }`}
                           >
                             {isPendingPay
-                              ? isDemoOrder ? '待确认演示' : '待支付'
+                              ? '待支付'
                               : isRefunding
-                              ? isDemoOrder ? '演示售后处理中' : '退款处理中'
+                              ? '退款处理中'
                               : isRefunded
-                              ? isDemoOrder ? '演示流程已结束' : '已退款'
+                              ? '已退款'
                               : isCancelled
-                              ? isDemoOrder ? '演示已结束' : '已取消'
+                              ? '已取消'
                               : isCompleted
-                              ? isDemoOrder ? '演示节点已全部标记' : '已完成'
-                              : isDemoOrder ? '演示待出行 · 未锁库存' : '待出行'}
+                              ? '已完成'
+                              : '待出行'}
                           </span>
                           <span className="font-mono text-[10.5px] text-[var(--tx3)] truncate tabular-nums">
                             {detailOrder.id}
@@ -1804,13 +1849,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           </span>
                           <div className="min-w-0">
                             <div className="text-xs font-extrabold text-[var(--tx)]">
-                              {isDemoOrder
-                                ? DEMO_ORDER_STAGE_LABELS[detailOrder.status]
-                                : lifecycleInfo.stageTitleZh}
+                              {lifecycleInfo.stageTitleZh}
                             </div>
                             <div className="text-[10.5px] text-[var(--tx2)] truncate tabular-nums">
                               {lifecycleInfo.deadline.hasDeadline
-                                ? `${isDemoOrder ? '演示时限' : lifecycleInfo.deadline.labelZh}：${lifecycleInfo.deadline.remainingTextZh}`
+                                ? `${lifecycleInfo.deadline.labelZh}：${lifecycleInfo.deadline.remainingTextZh}`
                                 : lifecycleInfo.deadline.remainingTextZh}
                             </div>
                           </div>
@@ -1821,22 +1864,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         </span>
                       </button>
 
-                      {isDemoOrder && (
-                        <div role="note" className="rounded-xl border border-amber-300/80 bg-amber-50 dark:bg-amber-950/35 px-3 py-2 text-[10.5px] leading-relaxed text-amber-950 dark:text-amber-100">
-                          本地演示订单：不代表实际支付、库存锁定或商家确认；凭证仅供预览，售后模拟不会产生真实退款。
-                        </div>
-                      )}
-
                       {/* 费用明细与支付信息 */}
                       <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-3 space-y-2 text-[11.5px] tabular-nums">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-extrabold text-[var(--tx)]">
-                            {isDemoOrder ? '费用与演示估价' : '费用与结算明细'}
+                            费用与结算明细
                           </span>
                           <span className="text-[10.5px] text-[var(--tx3)]">
-                            {isDemoOrder
-                              ? '演示记录 · 未发生真实支付'
-                              : isPendingPay
+                            {isPendingPay
                               ? '尚未支付'
                               : `${settlement.paymentMethodLabel} · ${settlement.paidAtDisplay}`}
                           </span>
@@ -1856,7 +1891,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           {settlement.couponDiscount > 0 && (
                             <div className="flex items-center justify-between">
                               <span className="truncate pr-2">
-                                {isDemoOrder ? '优惠券优惠预览' : '优惠券抵扣'}
+                                优惠券抵扣
                                 {settlement.couponTitle
                                   ? `（${settlement.couponTitle}）`
                                   : ''}
@@ -1869,7 +1904,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           {settlement.pointsDiscount > 0 && (
                             <div className="flex items-center justify-between">
                               <span>
-                                {isDemoOrder ? '积分优惠预览' : '积分抵扣'}（{settlement.pointsUsed.toLocaleString()} 积分）
+                                积分抵扣（{settlement.pointsUsed.toLocaleString()} 积分）
                               </span>
                               <span className="font-bold text-emerald-700 dark:text-emerald-300">
                                 -¥{settlement.pointsDiscount.toLocaleString()}
@@ -1877,16 +1912,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             </div>
                           )}
                           <div className="pt-1.5 border-t border-[var(--line2)] flex items-center justify-between text-xs font-extrabold text-[var(--tx)]">
-                            <span>
-                              {isDemoOrder
-                                ? '演示估价'
-                                : isPendingPay ? '待付金额' : '实付金额'}
-                            </span>
+                            <span>{isPendingPay ? '待付金额' : '实付金额'}</span>
                             <span className="text-sm">
                               ¥{settlement.finalPayable.toLocaleString()}
                             </span>
                           </div>
-                          {settlement.pointsEarned > 0 && !isCancelled && !isDemoOrder && (
+                          {settlement.pointsEarned > 0 && !isCancelled && (
                             <div className="flex items-center justify-between text-[10.5px] text-emerald-700 dark:text-emerald-300">
                               <span>订单返赠积分</span>
                               <span className="font-bold">
@@ -1894,7 +1925,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               </span>
                             </div>
                           )}
-                          {!isDemoOrder && detailOrder.invoiceRecord ? (
+                          {detailOrder.invoiceRecord ? (
                             <div className="flex items-center justify-between text-[10.5px] text-[var(--tx2)]">
                               <span>电子发票</span>
                               <span className="font-bold">
@@ -1903,7 +1934,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                   : `已开具 · ${detailOrder.invoiceRecord.titleName}`}
                               </span>
                             </div>
-                          ) : !isDemoOrder && invoiceInfo.eligible ? (
+                          ) : invoiceInfo.eligible ? (
                             <div className="flex items-center justify-between text-[10.5px] text-[var(--tx3)]">
                               <span>电子发票</span>
                               <span>可开具 ¥{invoiceInfo.amount.toLocaleString()}</span>
@@ -1955,13 +1986,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-3 space-y-2">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-extrabold text-[var(--tx)]">
-                              {isDemoOrder ? '包含服务与演示凭证' : '包含服务与凭证'}（{verifiedCount}/
+                              包含服务与凭证（{verifiedCount}/
                               {detailOrder.steps.length}）
                             </span>
                             {!isCancelled && !isPendingPay && (
                               <span className="font-mono text-[10px] text-[var(--tx3)]">
-                                {detailOrder.isDemoOrder ? '演示通行码样式 ' : '通行码 '}
-                                {detailOrder.qrPassCode}
+                                通行码 {detailOrder.qrPassCode}
                               </span>
                             )}
                           </div>
@@ -1992,7 +2022,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                       {step.title}
                                     </div>
                                     <div className="text-[10.5px] text-[var(--tx3)] truncate">
-                                      {step.location} · {isDemoOrder ? '演示券码' : '券码'}{' '}
+                                      {step.location} · 券码{' '}
                                       <span className="font-mono">
                                         {step.code}
                                       </span>
@@ -2012,14 +2042,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                     {step.verified ? (
                                       <>
                                         <CheckCircle2 className="w-3 h-3 shrink-0" />
-                                        <span>{isDemoOrder ? '演示已核销' : '已核销'}</span>
+                                        <span>已核销</span>
                                       </>
                                     ) : stepVoided ? (
-                                      <span>{isDemoOrder ? '演示凭证已作废' : '已作废'}</span>
+                                      <span>已作废</span>
                                     ) : stepFrozen ? (
-                                      <span>{isDemoOrder ? '演示冻结中' : '冻结中'}</span>
+                                      <span>冻结中</span>
                                     ) : (
-                                      <span>{isDemoOrder ? '待演示核销' : '待核销'}</span>
+                                      <span>待核销</span>
                                     )}
                                   </span>
                                 </div>
@@ -2033,17 +2063,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       {detailOrder.refundRecord && (
                         <div className="rounded-2xl border border-rose-200 dark:border-rose-800/50 bg-rose-50/70 dark:bg-rose-950/30 p-3 space-y-1 text-[11px] tabular-nums">
                           <div className="flex items-center justify-between font-extrabold text-rose-700 dark:text-rose-300">
+                            <span>退款单 {detailOrder.refundRecord.refundId}</span>
                             <span>
-                              {isDemoOrder ? '演示售后记录' : '退款单'} {detailOrder.refundRecord.refundId}
-                            </span>
-                            <span>
-                              {isDemoOrder ? '模拟金额 ¥' : '预退 ¥'}
+                              预退 ¥
                               {detailOrder.refundRecord.estimatedRefundAmount.toLocaleString()}
                             </span>
                           </div>
                           <div className="text-[var(--tx2)]">
-                            {isDemoOrder ? '演示原因：' : '原因：'}
-                            {detailOrder.refundRecord.reason}
+                            原因：{detailOrder.refundRecord.reason}
                           </div>
                         </div>
                       )}
@@ -2073,7 +2100,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               onClick={() => handleRequestCancelOrder(detailOrder)}
                               className="min-h-[42px] px-4 py-2 rounded-full bg-[var(--bg)] border border-[var(--line)] hover:border-rose-300 text-xs font-bold text-rose-600 dark:text-rose-300 cursor-pointer"
                             >
-                              {isDemoOrder ? '结束本地演示' : '取消订单'}
+                              取消订单
                             </button>
                           )}
                           {onOpenPayModal && (
@@ -2088,7 +2115,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               style={{ backgroundColor: 'var(--acc)' }}
                             >
                               <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                            <span>{isDemoOrder ? '继续演示流程' : '立即支付'}</span>
+                              <span>立即支付</span>
                             </button>
                           )}
                         </>
@@ -2107,7 +2134,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                 }
                                 className="min-h-[42px] px-4 py-2 rounded-full bg-[var(--bg)] border border-[var(--line)] hover:border-rose-300 text-xs font-bold text-rose-600 dark:text-rose-300 cursor-pointer"
                               >
-                                {isDemoOrder ? '结束本地演示' : '取消订单'}
+                                取消订单
                               </button>
                             )}
                             {onOpenQrModal && (
@@ -2121,7 +2148,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                 className="min-h-[42px] px-4 py-2 rounded-full bg-[var(--pri-xl)] text-[var(--pri-d)] dark:text-[var(--pri)] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                               >
                                 <QrCode className="w-3.5 h-3.5 shrink-0" />
-                                <span>{isDemoOrder ? '查看演示码样式' : '出示核销码'}</span>
+                                <span>出示核销码</span>
                               </button>
                             )}
                           </>
@@ -2138,11 +2165,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           className="min-h-[42px] px-4 py-2 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/50 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Scale className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            {isDemoOrder
-                              ? isRefunding ? '演示售后进度' : '查看演示记录'
-                              : isRefunding ? '退款进度 / 撤回' : '退款明细'}
-                          </span>
+                          <span>{isRefunding ? '退款进度 / 撤回' : '退款明细'}</span>
                         </button>
                       )}
 
@@ -2156,11 +2179,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           }}
                           className="min-h-[42px] px-3.5 py-2 rounded-full bg-[var(--bg)] border border-[var(--line)] text-xs font-bold text-[var(--tx2)] cursor-pointer"
                         >
-                          {isDemoOrder ? '售后演示' : '售后申诉'}
+                          售后申诉
                         </button>
                       )}
 
-                      {!isDemoOrder && onOpenInvoiceModal &&
+                      {onOpenInvoiceModal &&
                         (invoiceInfo.eligible || detailOrder.invoiceRecord) && (
                           <button
                             type="button"
@@ -2178,7 +2201,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           </button>
                         )}
 
-                      {isCompleted && !isDemoOrder && (
+                      {isCompleted && (
                         <button
                           type="button"
                           onClick={() => {
@@ -2254,9 +2277,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold text-[var(--tx3)] tabular-nums">
-                      {moreMenuOrder.isDemoOrder
-                        ? DEMO_ORDER_STAGE_LABELS[moreMenuOrder.status]
-                        : ORDER_STATUS_LABELS[moreMenuOrder.status].zh} ·{' '}
+                      {ORDER_STATUS_LABELS[moreMenuOrder.status].zh} ·{' '}
                       {moreMenuOrder.id}
                     </div>
                     <h2 className="text-sm font-extrabold text-[var(--tx)] truncate mt-0.5">
@@ -2292,9 +2313,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           查看订单详情
                         </div>
                         <div className="text-[10.5px] text-[var(--tx2)] truncate tabular-nums">
-                          {moreMenuOrder.isDemoOrder
-                            ? '演示估价、出行人、码样式与本地服务状态'
-                            : '费用明细、出行人、凭证码与服务状态'}
+                          费用明细、出行人、凭证码与服务状态
                         </div>
                       </div>
                     </div>
@@ -2325,12 +2344,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               Date.now(),
                               itineraryLocale
                             );
-                            const stageLabel = moreMenuOrder.isDemoOrder
-                              ? DEMO_ORDER_STAGE_LABELS[moreMenuOrder.status]
-                              : info.stageTitleZh;
-                            return `${stageLabel} · ${
+                            return `${info.stageTitleZh} · ${
                               info.deadline.hasDeadline
-                                ? `${moreMenuOrder.isDemoOrder ? '演示时限' : info.deadline.labelZh} ${info.deadline.remainingTextZh}`
+                                ? `${info.deadline.labelZh} ${info.deadline.remainingTextZh}`
                                 : info.deadline.remainingTextZh
                             }`;
                           })()}
@@ -2366,14 +2382,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-extrabold text-rose-700 dark:text-rose-200">
-                            {moreMenuOrder.isDemoOrder ? '结束本地演示' : '取消订单'}
+                            取消订单
                           </div>
                           <div className="text-[10.5px] text-rose-600/85 dark:text-rose-300/80 truncate">
-                            {moreMenuOrder.isDemoOrder
-                              ? moreMenuOrder.status === 'pending_payment'
-                                ? '结束本地演示订单，不会发生真实扣款或占用库存'
-                                : '发起本地售后演示，不会产生实际退款'
-                              : moreMenuOrder.status === 'pending_payment'
+                            {moreMenuOrder.status === 'pending_payment'
                               ? '取消待支付订单，退回锁定的优惠券与积分'
                               : '申请退订并按未核销分项核算退款金额'}
                           </div>
@@ -2397,12 +2409,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-extrabold text-[var(--tx)]">
-                            {moreMenuOrder.isDemoOrder ? '售后流程演示' : '售后申诉'}
+                            售后申诉
                           </div>
                           <div className="text-[10.5px] text-[var(--tx2)] truncate">
-                            {moreMenuOrder.isDemoOrder
-                              ? '查看本地模拟状态，不会联系商家或产生退款'
-                              : '如遇服务质量争议可发起分项仲裁申诉'}
+                            如遇服务质量争议可发起分项仲裁申诉
                           </div>
                         </div>
                         <ChevronRight className="w-4 h-4 text-[var(--tx3)] shrink-0" />
@@ -2425,12 +2435,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <Trash2 className="w-4 h-4 text-rose-600 dark:text-rose-300 shrink-0" />
                         <div className="min-w-0">
                           <div className="text-xs font-extrabold text-rose-700 dark:text-rose-200">
-                            {moreMenuOrder.isDemoOrder ? '删除演示记录' : '删除订单'}
+                            删除订单
                           </div>
                           <div className="text-[10.5px] text-rose-600/85 dark:text-rose-300/80 truncate">
-                            {moreMenuOrder.isDemoOrder
-                              ? '清除本地演示记录与预览凭证'
-                              : '清除已作废的订单记录与陈旧凭证'}
+                            清除已作废的订单记录与陈旧凭证
                           </div>
                         </div>
                       </div>
@@ -2481,14 +2489,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </motion.span>
                   <div className="space-y-1">
                     <h2 className="text-[15px] font-extrabold text-[var(--tx)] tracking-tight">
-                      {pendingCancelConfirmOrder.isDemoOrder
-                        ? '确认结束该本地演示订单？'
-                        : '确认取消该待支付订单？'}
+                      确认取消该待支付订单？
                     </h2>
                     <p className="text-[11.5px] text-[var(--tx2)] leading-relaxed">
-                      {pendingCancelConfirmOrder.isDemoOrder
-                        ? `结束「${pendingCancelConfirmOrder.packageTitle}」演示；此流程未实际扣款、锁库存或占用权益。`
-                        : `取消「${pendingCancelConfirmOrder.packageTitle}」后，本次锁定的优惠券与积分权益将立即原路退回。`}
+                      取消「{pendingCancelConfirmOrder.packageTitle}」后，本次锁定的优惠券与积分权益将立即原路退回。
                     </p>
                   </div>
                 </div>
@@ -2499,8 +2503,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     {pendingCancelConfirmOrder.id}
                   </span>
                   <span className="font-extrabold text-[var(--tx)] shrink-0">
-                    {pendingCancelConfirmOrder.isDemoOrder ? '演示 ¥' : '¥'}
-                    {pendingCancelConfirmOrder.totalPrice.toLocaleString()}
+                    ¥{pendingCancelConfirmOrder.totalPrice.toLocaleString()}
                   </span>
                 </div>
 
@@ -2553,12 +2556,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </motion.span>
                   <div className="space-y-1">
                     <h2 className="text-[15px] font-extrabold text-[var(--tx)] tracking-tight">
-                      {deleteConfirmOrder.isDemoOrder ? '确认删除该演示记录？' : '确认删除该作废订单？'}
+                      确认删除该作废订单？
                     </h2>
                     <p className="text-[11.5px] text-[var(--tx2)] leading-relaxed">
-                      {deleteConfirmOrder.isDemoOrder
-                        ? `将从本地订单记录中永久移除「${deleteConfirmOrder.packageTitle}」及演示凭证样式，删除后无法恢复。`
-                        : `将从订单记录中永久移除「${deleteConfirmOrder.packageTitle}」及作废核销凭证，删除后无法恢复。`}
+                      将从订单记录中永久移除「{deleteConfirmOrder.packageTitle}」及作废核销凭证，删除后无法恢复。
                     </p>
                   </div>
                 </div>
@@ -2568,9 +2569,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     {deleteConfirmOrder.checkInDate} · {deleteConfirmOrder.id}
                   </span>
                   <span className="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/45 text-rose-700 dark:text-rose-300 font-bold text-[10px] shrink-0">
-                    {deleteConfirmOrder.isDemoOrder
-                      ? '演示已结束'
-                      : deleteConfirmOrder.status === 'refunded' ? '已退款' : '已取消'}
+                    {deleteConfirmOrder.status === 'refunded' ? '已退款' : '已取消'}
                   </span>
                 </div>
 

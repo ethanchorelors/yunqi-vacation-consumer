@@ -1,20 +1,29 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# 云栖度假｜消费者端静态演示
 
-# Run and deploy your AI Studio app
+这是云栖度假消费者端的静态前端演示项目，重点展示度假套餐发现、详情、行程、订单与旅行服务等用户体验。
 
-This contains everything you need to run your app locally.
+在线演示：<https://yunqi-vacation.pages.dev/>
 
-View your app in AI Studio: https://ai.studio/apps/9cf12810-97d1-45ec-8768-e217b655edaf
+## 本地运行
 
-## Run Locally
+需要 Node.js。安装依赖并启动开发服务：
 
-**Prerequisites:**  Node.js
+```bash
+npm install
+npm run dev
+```
 
+生成静态生产构建：
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```bash
+npm run build
+npm run preview
+```
+
+构建产物位于 `dist/`。
+
+## 演示边界
+
+当前在线站点是静态前端演示，不代表真实交易或实时服务。后端 API、支付与退款、验证、发票、Firebase 云端同步，以及实时 AI/天气服务均未接入。页面中出现的订单、状态、推荐和其他服务内容均仅供演示，不构成库存、支付、退款或商家确认凭证。
+
+`vite.config.ts` 默认启用静态演示适配层；Firebase 登录与云同步被替换为不连接真实服务的占位实现。仓库中保留的设计截图和对接参考资料用于项目说明，不代表这些后端能力已经上线。

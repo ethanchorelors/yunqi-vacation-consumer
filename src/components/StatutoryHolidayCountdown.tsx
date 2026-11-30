@@ -12,7 +12,8 @@ interface StatutoryHolidayCountdownProps {
   statutoryHoliday?: HolidaySpec | boolean | null;
   isFilterActive?: boolean;
   powerSavingMode?: boolean;
-  onExploreHoliday?: (holiday: HolidaySpec) => void;
+  embedded?: boolean;
+  onExploreHoliday?: (holiday: HolidaySpec, info?: { startYmd: string; endYmd: string }) => void;
 }
 
 function formatShortCnDate(ymd: string): string {
@@ -31,6 +32,7 @@ export const StatutoryHolidayCountdown: React.FC<
   statutoryHoliday = null,
   isFilterActive = false,
   powerSavingMode = false,
+  embedded = false,
   onExploreHoliday,
 }) => {
   const [now, setNow] = useState<Date>(() => new Date());
@@ -65,7 +67,7 @@ export const StatutoryHolidayCountdown: React.FC<
       initial={powerSavingMode ? { opacity: 0 } : { opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: powerSavingMode ? 0.12 : 0.28, ease: APPLE_EASE }}
-      className="mt-2 mb-4"
+      className={embedded ? '' : 'mt-2 mb-4'}
     >
       <div
         role={onExploreHoliday ? 'button' : undefined}
@@ -74,23 +76,31 @@ export const StatutoryHolidayCountdown: React.FC<
         onClick={() => {
           if (!onExploreHoliday) return;
           triggerHapticFeedback('tap', !powerSavingMode);
-          onExploreHoliday(info.spec);
+          onExploreHoliday(info.spec, { startYmd: info.startYmd, endYmd: info.endYmd });
         }}
         onKeyDown={(e) => {
           if (!onExploreHoliday) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             triggerHapticFeedback('tap', !powerSavingMode);
-            onExploreHoliday(info.spec);
+            onExploreHoliday(info.spec, { startYmd: info.startYmd, endYmd: info.endYmd });
           }
         }}
-        className={`relative overflow-hidden rounded-2xl bg-[var(--card)] p-4 flex items-center justify-between gap-4 ${
+        className={`relative overflow-hidden rounded-2xl ${
+          embedded
+            ? 'bg-[var(--bg)] border border-[var(--line)] p-3.5'
+            : 'bg-[var(--card)] p-4'
+        } flex items-center justify-between gap-4 ${
           onExploreHoliday
-            ? 'surface-card-interactive cursor-pointer active:scale-[0.99]'
+            ? embedded
+              ? 'hover:border-[var(--pri)]/50 transition-colors cursor-pointer active:scale-[0.99]'
+              : 'surface-card-interactive cursor-pointer active:scale-[0.99]'
+            : embedded
+            ? ''
             : 'surface-card'
         } ${
           isFilterActive
-            ? '!border-[var(--tx)] ring-1 ring-[var(--tx)]/20'
+            ? '!border-[var(--pri)] ring-1 ring-[var(--pri)]/25'
             : ''
         }`}
       >

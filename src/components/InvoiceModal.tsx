@@ -7,6 +7,7 @@ import {
   Coins,
   Copy,
   CreditCard,
+  FileDown,
   FileText,
   Link2,
   Mail,
@@ -44,6 +45,141 @@ const INVOICE_CONTENT_OPTIONS = [
   '*住宿服务*度假酒店住宿费',
   '*旅游服务*团队考察及会务包',
 ];
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function toChineseCurrencyUpper(amount: number): string {
+  const digits = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖'];
+  const units = ['', '拾', '佰', '仟', '万', '拾', '佰', '仟', '亿'];
+  const n = Math.max(0, Math.round(amount));
+  if (n === 0) return '零元整';
+  const str = String(n);
+  let res = '';
+  let zero = false;
+  for (let i = 0; i < str.length; i++) {
+    const d = Number(str[i]);
+    const pos = str.length - 1 - i;
+    if (d === 0) {
+      zero = true;
+    } else {
+      if (zero) {
+        res += '零';
+        zero = false;
+      }
+      res += digits[d] + (units[pos] ?? '');
+    }
+  }
+  return `${res}元整`;
+}
+
+function downloadElectronicInvoiceDocument(
+  record: OrderInvoiceRecord,
+  order: BookingOrder
+): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const issueDate = record.issuedAt.slice(0, 10);
+  const netPreTax = (record.amount / 1.06).toFixed(2);
+  const taxAmount = (record.amount - Number(netPreTax)).toFixed(2);
+  const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>增值税电子普通发票 - ${escapeHtml(record.invoiceNo)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f5f4; color: #1c1917; margin: 0; padding: 28px; }
+    .sheet { max-width: 780px; margin: 0 auto; background: #fff; border: 2px solid #b45309; border-radius: 10px; padding: 28px 30px; box-shadow: 0 12px 30px rgba(0,0,0,.08); position: relative; }
+    .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #b45309; padding-bottom: 14px; }
+    .title { font-size: 22px; font-weight: 800; color: #9a3412; letter-spacing: 2px; margin: 0; }
+    .sub { font-size: 12px; color: #78716c; margin-top: 4px; }
+    .meta { text-align: right; font-size: 12px; line-height: 1.7; font-variant-numeric: tabular-nums; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; border: 1px solid #d6d3d1; padding: 12px 14px; border-radius: 6px; font-size: 12.5px; line-height: 1.65; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 12.5px; }
+    th, td { border: 1px solid #d6d3d1; padding: 9px 10px; text-align: left; }
+    th { background: #fef3c7; color: #78350f; font-weight: 700; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .total { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; padding: 12px 14px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; font-size: 13px; }
+    .stamp { position: absolute; right: 34px; bottom: 26px; width: 108px; height: 108px; border: 3px solid rgba(220,38,38,.78); border-radius: 50%; display: flex; align-items: center; justify-content: center; text-align: center; color: rgba(220,38,38,.85); font-size: 11px; font-weight: 800; line-height: 1.35; transform: rotate(-14deg); pointer-events: none; }
+    .foot { margin-top: 18px; font-size: 11.5px; color: #57534e; line-height: 1.65; padding-right: 120px; }
+    @media print { body { background: #fff; padding: 0; } .sheet { box-shadow: none; } }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="head">
+      <div>
+        <h1 class="title">全国统一电子普通发票</h1>
+        <div class="sub">云栖度假平台 · 增值税电子普通发票联（报销凭证）</div>
+      </div>
+      <div class="meta">
+        <div><strong>发票号码：</strong>${escapeHtml(record.invoiceNo)}</div>
+        <div><strong>开票日期：</strong>${escapeHtml(issueDate)}</div>
+        <div><strong>关联订单：</strong>${escapeHtml(order.id)}</div>
+      </div>
+    </div>
+    <div class="grid">
+      <div>
+        <div><strong>购买方名称：</strong>${escapeHtml(record.titleName)}</div>
+        <div><strong>抬头类型：</strong>${record.titleType === 'company' ? '企业单位' : '个人 / 非企业'}</div>
+        ${record.taxId ? `<div><strong>纳税人识别号：</strong>${escapeHtml(record.taxId)}</div>` : ''}
+        <div><strong>交付邮箱：</strong>${escapeHtml(record.email)}</div>
+      </div>
+      <div>
+        <div><strong>销售方名称：</strong>云栖精选度假旅业有限公司</div>
+        <div><strong>销售方税号：</strong>91330106MA2K8YUNQI</div>
+        <div><strong>行程套餐：</strong>${escapeHtml(order.packageTitle)}</div>
+        <div><strong>目的地/日期：</strong>${escapeHtml(order.destination)} · ${escapeHtml(order.checkInDate)}</div>
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>项目名称</th>
+          <th class="num">数量</th>
+          <th class="num">不含税金额 (¥)</th>
+          <th class="num">税率</th>
+          <th class="num">税额 (¥)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>${escapeHtml(record.content)}</td>
+          <td class="num">1</td>
+          <td class="num">${netPreTax}</td>
+          <td class="num">6%</td>
+          <td class="num">${taxAmount}</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="total">
+      <div><strong>价税合计（大写）：</strong>${escapeHtml(toChineseCurrencyUpper(record.amount))}</div>
+      <div><strong>（小写）：</strong><span style="font-size:17px;font-weight:800;color:#b45309;">¥${record.amount.toLocaleString()}.00</span></div>
+    </div>
+    <div class="foot">
+      <div>备注：本凭证按订单实付净额扣除优惠券及积分抵现后开具；可在报销系统直接打印或归档保存。</div>
+      <div>核验状态：电子专章已签发 · ${escapeHtml(record.issuedAt.slice(0, 19).replace('T', ' '))}</div>
+    </div>
+    <div class="stamp">云栖精选度假<br/>电子发票专用章<br/>已验真</div>
+  </div>
+</body>
+</html>`;
+
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `云栖电子发票-${record.invoiceNo}.html`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   bookings,
@@ -502,7 +638,36 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isFullyVoidedAfterRefund}
+                    onClick={() => {
+                      downloadElectronicInvoiceDocument(
+                        activeIssuedRecord,
+                        selectedOrder
+                      );
+                      onNotify?.(
+                        `已保存电子发票凭证：云栖电子发票-${activeIssuedRecord.invoiceNo}.html`
+                      );
+                    }}
+                    className="min-h-[42px] py-2 px-3 rounded-full text-xs font-extrabold text-white cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+                    style={{ backgroundColor: 'var(--pri-d)' }}
+                  >
+                    <FileDown className="w-3.5 h-3.5 shrink-0" />
+                    <span>下载发票凭证</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isFullyVoidedAfterRefund}
+                    onClick={() => startReissueFromRecord(activeIssuedRecord)}
+                    className="min-h-[42px] py-2 px-3 rounded-full text-xs font-bold bg-[var(--bg)] border border-[var(--line)] text-[var(--tx)] cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                    <span>申请换开抬头</span>
+                  </button>
+                </div>
                 <button
                   type="button"
                   disabled={isFullyVoidedAfterRefund}
@@ -523,27 +688,21 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       2000
                     );
                     onNotify?.(
-                      `电子发票 PDF 下载链接已重新发送至 ${activeIssuedRecord.email}`
+                      `电子发票摘要已复制并同步推送至 ${activeIssuedRecord.email}`
                     );
                   }}
-                  className="min-h-[42px] py-2 px-3 rounded-full text-xs font-extrabold text-white cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
-                  style={{ backgroundColor: 'var(--pri-d)' }}
+                  className="w-full min-h-[38px] py-2 px-3 rounded-full text-[11.5px] font-bold bg-[var(--bg)] border border-[var(--line)] text-[var(--tx2)] hover:text-[var(--tx)] cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   {copiedNotice ? (
-                    <Check className="w-3.5 h-3.5" />
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   ) : (
                     <Mail className="w-3.5 h-3.5" />
                   )}
-                  <span>{copiedNotice ? '已复制并重发 ✓' : '重发邮箱 / 复制'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isFullyVoidedAfterRefund}
-                  onClick={() => startReissueFromRecord(activeIssuedRecord)}
-                  className="min-h-[42px] py-2 px-3 rounded-full text-xs font-bold bg-[var(--bg)] border border-[var(--line)] text-[var(--tx)] cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>申请换开抬头</span>
+                  <span>
+                    {copiedNotice
+                      ? '已复制摘要并推送邮箱 ✓'
+                      : `重发至 ${activeIssuedRecord.email} / 复制摘要`}
+                  </span>
                 </button>
               </div>
             </section>

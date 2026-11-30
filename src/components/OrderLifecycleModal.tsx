@@ -41,42 +41,6 @@ function formatTransitionClock(iso: string): string {
   return `${mm}-${dd} ${hh}:${min}`;
 }
 
-const DEMO_ORDER_STATUS_LABELS_ZH: Record<BookingOrder['status'], string> = {
-  pending_payment: '待确认演示',
-  active: '演示已确认',
-  completed: '演示流程完成',
-  cancelled: '演示已结束',
-  refunding: '售后演示中',
-  refunded: '演示流程结束（未退款）',
-};
-
-const DEMO_ORDER_STATUS_LABELS_EN: Record<BookingOrder['status'], string> = {
-  pending_payment: 'Demo pending · no charge',
-  active: 'Demo confirmed · no inventory held',
-  completed: 'Demo flow completed',
-  cancelled: 'Demo ended · no transaction',
-  refunding: 'Demo after-sales in progress',
-  refunded: 'Demo ended · no refund issued',
-};
-
-const DEMO_ORDER_STATUS_DESCRIPTIONS_ZH: Record<BookingOrder['status'], string> = {
-  pending_payment: '仅展示待确认页面状态；未发起支付或锁定真实库存。',
-  active: '仅展示演示确认效果；未锁定房态或确认商家履约。',
-  completed: '仅结束本地演示；不代表真实履约或服务核销。',
-  cancelled: '本地演示已结束；没有真实支付、库存或凭证变更。',
-  refunding: '仅推进本地售后进度；不会联系商家或支付机构，也不冻结真实服务。',
-  refunded: '演示流程已结束；未发生真实退款、打款或凭证核销。',
-};
-
-const DEMO_ORDER_STATUS_DESCRIPTIONS_EN: Record<BookingOrder['status'], string> = {
-  pending_payment: 'Demo only; no payment was initiated and no real inventory is held.',
-  active: 'Demo confirmation only; no inventory or merchant fulfillment was confirmed.',
-  completed: 'Local demo ended; no real fulfillment or service verification occurred.',
-  cancelled: 'Local demo ended without changing payment, inventory, or credentials.',
-  refunding: 'Local after-sales progress only; no merchant or payment provider is contacted.',
-  refunded: 'Demo flow ended; no real refund, payout, or pass verification occurred.',
-};
-
 export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
   order,
   locale = 'zh',
@@ -89,12 +53,6 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
   onRequestDeleteOrder,
 }) => {
   const isEn = locale === 'en';
-  const getStatusLabel = (status: BookingOrder['status']) =>
-    order.isDemoOrder
-      ? (isEn ? DEMO_ORDER_STATUS_LABELS_EN : DEMO_ORDER_STATUS_LABELS_ZH)[status]
-      : isEn
-      ? ORDER_STATUS_LABELS[status].shortEn
-      : ORDER_STATUS_LABELS[status].shortZh;
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [confirmArchive, setConfirmArchive] = useState(false);
 
@@ -134,7 +92,7 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
       key={`lifecycle-modal-${order.id}`}
       onClose={onClose}
       dataTheme={order.theme}
-      ariaLabel={order.isDemoOrder ? (isEn ? 'Demo order flow details' : '演示订单流程详情') : isEn ? 'Order Lifecycle Details' : '订单生命周期详情'}
+      ariaLabel={isEn ? 'Order Lifecycle Details' : '订单生命周期详情'}
       powerSavingMode={powerSavingMode}
       sheetClassName="bg-[var(--card)] text-[var(--tx)] w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[640px] max-h-[86vh] rounded-t-3xl px-4 sm:px-6 pt-2.5 pb-6 flex flex-col shadow-2xl border-t border-[var(--line)]"
     >
@@ -145,7 +103,7 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
             {order.packageTitle} · {order.id}
           </div>
           <h2 className="text-[15px] font-extrabold text-[var(--tx)] tracking-tight mt-0.5">
-            {order.isDemoOrder ? (isEn ? 'Demo Order Flow' : '演示订单流程') : isEn ? 'Order Lifecycle' : '订单生命周期'}
+            {isEn ? 'Order Lifecycle' : '订单生命周期'}
           </h2>
         </div>
         <button
@@ -160,11 +118,6 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
 
       {/* 主体滚动区 */}
       <div className="flex-1 overflow-y-auto overscroll-contain pt-3.5 space-y-4">
-        {order.isDemoOrder && (
-          <div role="note" className="rounded-xl border border-amber-300/80 bg-amber-50 dark:bg-amber-950/40 p-3 text-[10.5px] leading-relaxed text-amber-950 dark:text-amber-100">
-            本地演示订单：状态流转与金额均为模拟数据，不代表真实支付、库存锁定、商家确认或实际履约。
-          </div>
-        )}
         {/* 当前生命周期阶段 + 剩余操作时限主卡 */}
         <div className="rounded-2xl bg-[var(--bg)] border border-[var(--line)] p-3.5 space-y-3">
           <div className="flex items-start justify-between gap-3">
@@ -173,9 +126,7 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
                 {isEn ? 'Current Stage' : '当前生命周期阶段'}
               </div>
               <div className="text-base font-extrabold text-[var(--tx)] tracking-tight">
-                {order.isDemoOrder
-                  ? getStatusLabel(currentState)
-                  : isEn ? inspection.stageTitleEn : inspection.stageTitleZh}
+                {isEn ? inspection.stageTitleEn : inspection.stageTitleZh}
               </div>
             </div>
             <div className="text-right space-y-0.5 shrink-0">
@@ -206,9 +157,7 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
           )}
 
           <p className="text-[11px] text-[var(--tx2)] leading-relaxed">
-            {order.isDemoOrder
-              ? (isEn ? DEMO_ORDER_STATUS_DESCRIPTIONS_EN : DEMO_ORDER_STATUS_DESCRIPTIONS_ZH)[currentState]
-              : isEn ? inspection.stageDescEn : inspection.stageDescZh}
+            {isEn ? inspection.stageDescEn : inspection.stageDescZh}
           </p>
         </div>
 
@@ -216,12 +165,16 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="font-bold text-[var(--tx)]">
-              {order.isDemoOrder ? (isEn ? 'Demo Flow' : '演示流程状态') : isEn ? 'Lifecycle State Machine' : '主链路状态机'}
+              {isEn ? 'Lifecycle State Machine' : '主链路状态机'}
             </span>
             <span className="text-[10.5px] text-[var(--tx3)] tabular-nums">
               {inspection.allowedNextStates.length > 0
                 ? `${isEn ? 'Next:' : '可流转：'}${inspection.allowedNextStates
-                    .map((st) => getStatusLabel(st))
+                    .map((st) =>
+                      isEn
+                        ? ORDER_STATUS_LABELS[st].shortEn
+                        : ORDER_STATUS_LABELS[st].shortZh
+                    )
                     .join(' / ')}`
                 : isEn
                 ? 'Terminal state'
@@ -265,9 +218,7 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
                       <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     )}
                     <span className="truncate">
-                      {order.isDemoOrder
-                        ? getStatusLabel(node.state)
-                        : isEn ? node.labelEn : node.labelZh}
+                      {isEn ? node.labelEn : node.labelZh}
                     </span>
                   </div>
                 </div>
@@ -292,8 +243,16 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
           <ol className="relative pl-4 space-y-3 before:content-[''] before:absolute before:left-[5px] before:top-1.5 before:bottom-1.5 before:w-[1px] before:bg-[var(--line)]">
             {inspection.transitions.map((entry, idx) => {
               const isLatest = idx === inspection.transitions.length - 1;
-              const fromLabel = entry.from ? getStatusLabel(entry.from) : isEn ? 'Created' : '下单';
-              const toLabel = getStatusLabel(entry.to);
+              const fromLabel = entry.from
+                ? isEn
+                  ? ORDER_STATUS_LABELS[entry.from].shortEn
+                  : ORDER_STATUS_LABELS[entry.from].shortZh
+                : isEn
+                ? 'Created'
+                : '下单';
+              const toLabel = isEn
+                ? ORDER_STATUS_LABELS[entry.to].shortEn
+                : ORDER_STATUS_LABELS[entry.to].shortZh;
 
               return (
                 <li
@@ -351,8 +310,8 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
               <CreditCard className="w-4 h-4 shrink-0" />
               <span>
                 {isEn
-                  ? order.isDemoOrder ? `Continue demo · ¥${order.totalPrice.toLocaleString()} · no charge` : `Pay ¥${order.totalPrice.toLocaleString()} Now`
-                  : order.isDemoOrder ? `继续演示 ¥${order.totalPrice.toLocaleString()}（不扣款）` : `立即支付 ¥${order.totalPrice.toLocaleString()} 并签发凭证`}
+                  ? `Pay ¥${order.totalPrice.toLocaleString()} Now`
+                  : `立即支付 ¥${order.totalPrice.toLocaleString()} 并签发凭证`}
               </span>
             </button>
           )}
@@ -367,7 +326,7 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
               className="w-full min-h-[44px] py-2.5 rounded-full bg-[var(--pri-d)] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
             >
               <QrCode className="w-4 h-4 shrink-0" />
-              <span>{order.isDemoOrder ? (isEn ? 'View Demo Pass Preview' : '查看演示凭证样式') : isEn ? 'Show Unified QR Pass' : '出示全包统一核销码'}</span>
+              <span>{isEn ? 'Show Unified QR Pass' : '出示全包统一核销码'}</span>
             </button>
           )}
 
@@ -382,9 +341,7 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
             >
               <Scale className="w-4 h-4 shrink-0" />
               <span>
-                {order.isDemoOrder
-                  ? isEn ? 'View Demo After-sales Progress' : '查看售后流程演示进度'
-                  : order.refundRecord?.stage === 'processing'
+                {order.refundRecord?.stage === 'processing'
                   ? isEn
                     ? 'Track Payout Progress'
                     : '追踪原路打款进度'
@@ -399,8 +356,8 @@ export const OrderLifecycleModal: React.FC<OrderLifecycleModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] text-[var(--tx3)]">
                 {isEn
-                  ? order.isDemoOrder ? 'Archive demo after review' : 'Archive order after invoicing & review'
-                  : order.isDemoOrder ? '演示流程完成后可归档关闭' : '开票与评价完成后可归档关闭订单'}
+                  ? 'Archive order after invoicing & review'
+                  : '开票与评价完成后可归档关闭订单'}
               </span>
               {confirmArchive ? (
                 <div className="flex items-center gap-1.5 shrink-0">

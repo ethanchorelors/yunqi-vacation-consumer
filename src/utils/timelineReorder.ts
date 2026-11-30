@@ -90,14 +90,7 @@ export function analyzeSelectedRangeConflicts(
   const nodesByDate: Record<string, TimelineNodeItem[]> = {};
 
   orders.forEach((order) => {
-    // 本地演示时间仅用于预览，不应推断为真实行程冲突。
-    if (
-      order.status === 'cancelled' ||
-      order.status === 'refunded' ||
-      order.isDemoOrder
-    ) {
-      return;
-    }
+    if (order.status === 'cancelled') return;
     order.steps.forEach((step, stepIndex) => {
       if (!hasExplicitClockTime(step.time)) return;
       const sch = getStepSchedule(order, step);

@@ -1,9 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Building2,
+  CalendarDays,
   CheckCircle2,
   Clock,
   Gift,
+  Info,
+  PackageCheck,
   TicketPercent,
+  X,
 } from 'lucide-react';
 import { SegmentedSlidePill } from './MotionPrimitives';
 import {
@@ -11,7 +16,12 @@ import {
   calculateCouponDiscount,
   getCouponExpiryInfo,
 } from '../data/couponsData';
-import { CouponItem, CouponStatus, PackageItem } from '../types/resort';
+import {
+  CouponIssuerLevel,
+  CouponItem,
+  CouponStatus,
+  PackageItem,
+} from '../types/resort';
 
 type CouponTabFilter = 'all' | CouponStatus;
 
@@ -47,6 +57,29 @@ export const CouponModule: React.FC<CouponModuleProps> = ({
   );
   const [promoCodeInput, setPromoCodeInput] = useState('');
   const [showAllExpanded, setShowAllExpanded] = useState(false);
+  const [selectedCouponDetails, setSelectedCouponDetails] =
+    useState<CouponItem | null>(null);
+
+  useEffect(() => {
+    if (!selectedCouponDetails) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedCouponDetails(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedCouponDetails]);
+
+  const issuerLabels: Record<CouponIssuerLevel, string> = {
+    platform: '平台券',
+    tenant: '租户券',
+    merchant: '商家券',
+  };
+  const getDiscountSummary = (coupon: CouponItem) =>
+    coupon.discountType === 'amount'
+      ? coupon.minSpend > 0
+        ? `满 ¥${coupon.minSpend.toLocaleString()} 减 ¥${coupon.discountValue.toLocaleString()}`
+        : `无门槛立减 ¥${coupon.discountValue.toLocaleString()}`
+      : `${(coupon.discountValue / 10).toFixed(coupon.discountValue % 10 === 0 ? 0 : 1)} 折${coupon.maxDiscount ? `，最高抵扣 ¥${coupon.maxDiscount.toLocaleString()}` : ''}${coupon.minSpend > 0 ? `，满 ¥${coupon.minSpend.toLocaleString()} 可用` : ''}`;
 
   const availableCoupons = useMemo(
     () =>
@@ -169,18 +202,32 @@ export const CouponModule: React.FC<CouponModuleProps> = ({
                 <span>限时领券：</span>
               </span>
               {unclaimedPromoCodes.map((promo) => (
-                <button
+                <div
                   key={promo.id}
-                  type="button"
-                  onClick={() => {
-                    if (onClaimCouponCode(promo.code)) {
-                      setStatusTab(mode === 'checkout' ? 'available' : 'all');
-                    }
-                  }}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--acc-l)] text-[var(--acc-d)] dark:text-[var(--acc)] border border-[var(--acc)]/25 text-[10.5px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--acc-l)] border border-[var(--acc)]/25 shrink-0"
                 >
-                  + 领「{promo.code}」
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onClaimCouponCode(promo.code)) {
+                        setStatusTab(mode === 'checkout' ? 'available' : 'all');
+                      }
+                    }}
+                    className="px-2.5 py-1.5 text-[10.5px] font-bold text-[var(--acc-d)] dark:text-[var(--acc)] whitespace-nowrap cursor-pointer"
+                  >
+                    + 领「{promo.code}」
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedCouponDetails({ ...promo, status: 'available' })
+                    }
+                    aria-label={`查看「${promo.title}」详情`}
+                    className="px-2.5 py-1.5 border-l border-[var(--acc)]/20 text-[10.5px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)] whitespace-nowrap cursor-pointer"
+                  >
+                    详情
+                  </button>
+                </div>
               ))}
             </div>
           )}
@@ -351,6 +398,16 @@ export const CouponModule: React.FC<CouponModuleProps> = ({
                         : `有效期至 ${cpn.validUntil}`}
                     </div>
 
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCouponDetails(cpn)}
+                        aria-label={`查看「${cpn.title}」详情`}
+                        className="px-2 py-1 rounded-full bg-[var(--bg)] border border-[var(--line)] text-[10px] font-bold text-[var(--tx2)] cursor-pointer min-h-[32px] inline-flex items-center gap-1"
+                      >
+                        <Info className="w-3 h-3" />
+                        <span>详情</span>
+                      </button>
                     {mode === 'checkout' && onSelectCoupon ? (
                       evalRes?.eligible ? (
                         <button
@@ -398,6 +455,7 @@ export const CouponModule: React.FC<CouponModuleProps> = ({
                         {cpn.scopeLabel}
                       </span>
                     )}
+                    </div>
                   </div>
                 </div>
               </article>
@@ -431,6 +489,126 @@ export const CouponModule: React.FC<CouponModuleProps> = ({
           暂不使用优惠券
         </button>
       )}
+
+      {selectedCouponDetails && (() => {
+        const coupon = selectedCouponDetails;
+        const issuerLevel = coupon.issuerLevel ?? 'platform';
+        const statusLabel =
+          coupon.status === 'available'
+            ? '可使用'
+            : coupon.status === 'used'
+            ? '已使用'
+            : '已失效';
+        const products =
+          coupon.applicableProducts?.length
+            ? coupon.applicableProducts.join('、')
+            : coupon.scopeLabel;
+        const period = coupon.validFrom
+          ? `${coupon.validFrom} 至 ${coupon.validUntil}`
+          : `领取后生效 · 有效期至 ${coupon.validUntil}`;
+
+        return (
+          <div className="fixed inset-0 z-[120] flex items-end justify-center sm:items-center sm:p-5">
+            <button
+              type="button"
+              aria-label="关闭优惠券详情"
+              onClick={() => setSelectedCouponDetails(null)}
+              className="absolute inset-0 bg-black/45 backdrop-blur-[2px] cursor-default"
+            />
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="coupon-detail-title"
+              className="relative w-full max-w-lg max-h-[88dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] border border-[var(--line)] bg-[var(--card)] p-5 pb-[calc(20px+env(safe-area-inset-bottom,0px))] shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--acc-l)] px-2.5 py-1 text-[10px] font-extrabold text-[var(--acc-d)] dark:text-[var(--acc)]">
+                    <TicketPercent className="h-3 w-3" /> 优惠券详情
+                  </span>
+                  <h3
+                    id="coupon-detail-title"
+                    className="mt-3 text-base font-extrabold leading-snug text-[var(--tx)]"
+                  >
+                    {coupon.title}
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--tx2)]">
+                    {coupon.subtitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCouponDetails(null)}
+                  aria-label="关闭详情"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg)] text-[var(--tx2)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 rounded-2xl border border-[var(--acc)]/20 bg-[var(--acc-l)]/55 p-4">
+                <div className="text-[10px] font-bold text-[var(--tx2)]">券类型与门槛</div>
+                <div className="mt-1 text-sm font-extrabold text-[var(--acc-d)] dark:text-[var(--acc)]">
+                  {getDiscountSummary(coupon)}
+                </div>
+                <div className="mt-1 text-[10px] text-[var(--tx2)]">
+                  优惠码：{coupon.code}
+                </div>
+              </div>
+
+              <dl className="mt-3 space-y-2.5">
+                <div className="flex gap-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)]/65 p-3">
+                  <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pri-d)] dark:text-[var(--pri)]" />
+                  <div className="min-w-0">
+                    <dt className="text-[10px] font-bold text-[var(--tx3)]">发放方</dt>
+                    <dd className="mt-0.5 text-xs font-bold text-[var(--tx)]">
+                      {issuerLabels[issuerLevel]} · {coupon.issuerName ?? '云栖度假平台（演示）'}
+                    </dd>
+                  </div>
+                </div>
+                <div className="flex gap-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)]/65 p-3">
+                  <PackageCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pri-d)] dark:text-[var(--pri)]" />
+                  <div className="min-w-0">
+                    <dt className="text-[10px] font-bold text-[var(--tx3)]">适用产品</dt>
+                    <dd className="mt-0.5 text-xs font-bold leading-relaxed text-[var(--tx)]">
+                      {products}
+                    </dd>
+                    {coupon.applicableScenes?.length ? (
+                      <dd className="mt-1 text-[10px] text-[var(--tx2)]">
+                        使用范围：{coupon.scopeLabel}
+                      </dd>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex gap-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)]/65 p-3">
+                  <CalendarDays className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pri-d)] dark:text-[var(--pri)]" />
+                  <div className="min-w-0">
+                    <dt className="text-[10px] font-bold text-[var(--tx3)]">有效时间</dt>
+                    <dd className="mt-0.5 text-xs font-bold text-[var(--tx)]">{period}</dd>
+                    <dd className="mt-1 text-[10px] leading-relaxed text-[var(--tx2)]">
+                      {coupon.usageTimeLimit ?? '请在有效期内使用，并按券面门槛及适用范围抵扣。'}
+                    </dd>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)]/65 p-3">
+                  <div>
+                    <div className="text-[10px] font-bold text-[var(--tx3)]">当前状态</div>
+                    <div className="mt-0.5 text-xs font-bold text-[var(--tx)]">{statusLabel}</div>
+                  </div>
+                  {coupon.status === 'used' && coupon.usedAt ? (
+                    <span className="text-[10px] text-[var(--tx2)]">使用于 {coupon.usedAt}</span>
+                  ) : null}
+                </div>
+              </dl>
+
+              <p className="mt-3 flex gap-2 rounded-xl bg-[var(--bg)] px-3 py-2.5 text-[10px] leading-relaxed text-[var(--tx2)]">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                静态演示数据：发放方、产品范围与券规则均为示例信息，不代表真实商户承诺。
+              </p>
+            </section>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarPlus,
@@ -10,7 +10,6 @@ import {
   GitBranch,
   HardDriveDownload,
   Headphones,
-  ImagePlus,
   Link2,
   RefreshCw,
   Share2,
@@ -19,7 +18,6 @@ import {
   Trash2,
   UserPlus,
   Users,
-  Video,
   Wrench,
   X,
 } from 'lucide-react';
@@ -27,6 +25,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   BookingOrder,
   BookingReview,
+  BookingReviewDimensions,
   CollabInviteSession,
   ItineraryStep,
   ThemeKey,
@@ -47,7 +46,7 @@ import {
 } from '../utils/motionPrimitives';
 import { MotionDialog, MotionSheet } from './MotionPrimitives';
 import { OrderLifecycleModal } from './OrderLifecycleModal';
-import { deleteLocalReviewAttachments, getLocalReviewAttachment, putLocalReviewAttachment, readLocalOrderReviewDraft } from '../utils/localOrderReviewDrafts';
+import { StarBurstRating } from './StarBurstRating';
 
 export interface RescheduleTargetState {
   order: BookingOrder;
@@ -85,15 +84,17 @@ interface ItineraryActionModalsProps {
   // Review modal
   reviewTarget: BookingOrder | null;
   draftRating: number;
+  draftDimensions?: BookingReviewDimensions;
   draftComment: string;
   draftTags: string[];
   reviewError: string | null;
   onChangeDraftRating: (rating: number) => void;
+  onChangeDraftDimensions?: (dims: BookingReviewDimensions) => void;
   onChangeDraftComment: (comment: string) => void;
   onToggleDraftTag: (tag: string) => void;
   onSetReviewError: (err: string | null) => void;
   onCloseReview: () => void;
-  onSubmitReview: (orderId: string, review: BookingReview) => boolean;
+  onSubmitReview: (orderId: string, review: BookingReview) => void;
   // Invite companion modal
   inviteModalData: InviteModalState | null;
   onSetInviteModalData: React.Dispatch<
@@ -141,10 +142,12 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
   onRescheduleStep,
   reviewTarget,
   draftRating,
+  draftDimensions,
   draftComment,
   draftTags,
   reviewError,
   onChangeDraftRating,
+  onChangeDraftDimensions,
   onChangeDraftComment,
   onToggleDraftTag,
   onSetReviewError,
@@ -182,23 +185,10 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
     ? bookings.find((b) => b.id === lifecycleOrderId) ?? null
     : null;
   const [isReviewSublimating, setIsReviewSublimating] = useState(false);
-  const [reviewMedia, setReviewMedia] = useState<File[]>([]);
-  const [reviewMediaStatus, setReviewMediaStatus] = useState('');
   const reviewCloseTimerRef = useRef<number | null>(null);
-  const reviewMediaInputRef = useRef<HTMLInputElement | null>(null);
-  const reviewMediaPreviews = useMemo(
-    () => reviewMedia.map((file) => ({
-      file,
-      url: URL.createObjectURL(file),
-      id: `${file.name}-${file.lastModified}-${file.size}`,
-    })),
-    [reviewMedia]
-  );
 
   useEffect(() => {
     setIsReviewSublimating(false);
-    setReviewMedia([]);
-    setReviewMediaStatus('');
     if (reviewCloseTimerRef.current !== null) {
       window.clearTimeout(reviewCloseTimerRef.current);
       reviewCloseTimerRef.current = null;
@@ -210,54 +200,6 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
       }
     };
   }, [reviewTarget?.id]);
-
-  useEffect(
-    () => () => reviewMediaPreviews.forEach((item) => URL.revokeObjectURL(item.url)),
-    [reviewMediaPreviews]
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    const metadata = (reviewTarget ? readLocalOrderReviewDraft(reviewTarget.id) : null)?.attachments || reviewTarget?.review?.attachments || [];
-    if (!reviewTarget || !metadata.length) return;
-    void Promise.all(metadata.map(async (item) => {
-      const blob = await getLocalReviewAttachment(item.id);
-      return blob ? new File([blob], item.name, { type: item.mimeType }) : null;
-    })).then((files) => { if (!cancelled) setReviewMedia(files.filter((file): file is File => file !== null)); })
-      .catch(() => { if (!cancelled) setReviewMediaStatus(isEn ? 'Could not read saved local attachments; metadata is retained.' : '读取本机附件失败，附件信息仍保留；可重试或重新选择文件。'); });
-    return () => { cancelled = true; };
-  }, [reviewTarget?.id, reviewTarget?.review?.attachments, isEn]);
-
-  const handleReviewMediaChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = Array.from(event.target.files || []);
-    event.target.value = '';
-    const accepted: File[] = [];
-    let warning = '';
-    for (const file of selected) {
-      if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
-        warning = '仅支持图片或视频文件。';
-        continue;
-      }
-      const maxBytes = file.type.startsWith('video/') ? 60 * 1024 * 1024 : 12 * 1024 * 1024;
-      if (file.size > maxBytes) {
-        warning = file.type.startsWith('video/')
-          ? '单个视频请控制在 60 MB 以内。'
-          : '单张图片请控制在 12 MB 以内。';
-        continue;
-      }
-      accepted.push(file);
-    }
-    const additions = accepted.slice(0, Math.max(0, 6 - reviewMedia.length));
-    if (accepted.length > additions.length) warning = '最多添加 6 个图片或视频。';
-    if (additions.length > 0) {
-      setReviewMedia((current) => [...current, ...additions].slice(0, 6));
-      setReviewMediaStatus(warning || (isEn
-        ? 'Selected; files will be saved locally when you save this draft. They are not uploaded or published.'
-        : `已选择 ${reviewMedia.length + additions.length} 个附件；保存草稿时写入本机，不会上传或公开发布。`));
-    } else if (warning) {
-      setReviewMediaStatus(warning);
-    }
-  };
 
   return (
     <>
@@ -314,9 +256,7 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
 
               <div className="space-y-1.5">
                 <div className="text-[11px] font-bold text-[var(--tx2)]">
-                  {rescheduleTarget.order.isDemoOrder
-                    ? isEn ? 'Demo time options' : '演示时段选项'
-                    : isEn ? 'Quick Slots' : '一键顺延至可用时段'}
+                  {isEn ? 'Quick Slots' : '一键顺延至可用时段'}
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {quickPresets.map((preset) => {
@@ -378,22 +318,12 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                 </div>
               </div>
 
-              {rescheduleTarget.order.isDemoOrder && (
-                <p className="text-[10.5px] leading-relaxed text-amber-800 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/45 rounded-xl px-3 py-2">
-                  {isEn
-                    ? 'Demo-only change: updates this local preview only. It does not contact merchants, reserve a slot, or change a real booking.'
-                    : '本地演示改期：只更新本地预览，不会联系商家、占用档期或变更真实预约。'}
-                </p>
-              )}
-
               <button
                 type="submit"
                 className="w-full py-3 rounded-full text-xs font-extrabold text-white cursor-pointer min-h-[44px]"
                 style={{ backgroundColor: 'var(--pri-d)' }}
               >
-                {rescheduleTarget.order.isDemoOrder
-                  ? isEn ? 'Save demo-only time change' : '确认本地演示改期'
-                  : isEn ? 'Confirm & Sync with Merchant' : '确认调整并同步商家排期'}
+                {isEn ? 'Confirm & Sync with Merchant' : '确认调整并同步商家排期'}
               </button>
             </form>
           </MotionSheet>
@@ -429,7 +359,7 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                     : { ...APPLE_SPRING_GENTLE, delay: 0.15 }
                   : { duration: 0.18, ease: APPLE_EASE }
               }
-              onSubmit={async (e) => {
+              onSubmit={(e) => {
                 e.preventDefault();
                 if (isReviewSublimating) return;
                 const trimmed = draftComment.trim();
@@ -447,40 +377,19 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                   );
                   return;
                 }
-                const prior = readLocalOrderReviewDraft(reviewTarget.id)?.attachments || reviewTarget.review?.attachments || [];
-                const attachments: Array<{ id: string; name: string; mimeType: string; size: number }> = [];
-                try {
-                  for (const file of reviewMedia) {
-                    const existing = prior.find((item) => item.name === file.name && item.size === file.size && item.mimeType === file.type);
-                    const id = existing?.id || `review-${reviewTarget.id}-${crypto.randomUUID()}`;
-                    if (!existing) await putLocalReviewAttachment(id, file);
-                    attachments.push({ id, name: file.name, mimeType: file.type, size: file.size });
-                  }
-                } catch (error) {
-                  onSetReviewError(error instanceof Error ? error.message : (isEn ? 'Attachment save failed; nothing was saved.' : '附件保存失败，草稿未提交，请重试。'));
-                  setReviewMediaStatus(error instanceof Error ? error.message : (isEn ? 'Attachment save failed.' : '附件保存失败，请检查本机存储空间或权限。'));
-                  return;
-                }
                 triggerHapticFeedback('verify');
-                const savedLocally = onSubmitReview(reviewTarget.id, {
+                onSubmitReview(reviewTarget.id, {
                   rating: draftRating,
                   comment: trimmed,
                   tags: draftTags,
-                  attachments,
+                  dimensions: draftDimensions ?? {
+                    service: draftRating,
+                    environment: draftRating,
+                    transport: draftRating,
+                    facilities: draftRating,
+                  },
                   createdAt: todayYmd,
                 });
-                if (!savedLocally) {
-                  const priorIds = new Set(prior.map((item) => item.id));
-                  void deleteLocalReviewAttachments(attachments.filter((item) => !priorIds.has(item.id)).map((item) => item.id));
-                  onSetReviewError(
-                    isEn
-                      ? 'This browser could not save the local draft. Nothing was published.'
-                      : '本机草稿保存失败；内容没有发布，请检查浏览器存储后重试。'
-                  );
-                  return;
-                }
-                const retainedIds = new Set(attachments.map((item) => item.id));
-                void deleteLocalReviewAttachments(prior.filter((item) => !retainedIds.has(item.id)).map((item) => item.id));
                 setIsReviewSublimating(true);
                 reviewCloseTimerRef.current = window.setTimeout(() => {
                   reviewCloseTimerRef.current = null;
@@ -523,11 +432,11 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                     <h2 className="text-base font-extrabold text-[var(--tx)]">
                       {isReviewSublimating
                         ? isEn
-                          ? 'Local Draft Saved'
-                          : '本机草稿已保存'
+                          ? 'Review Published'
+                          : '好评已记录'
                         : isEn
-                        ? 'Write a Trip Review Draft'
-                        : '写下本次行程体验'}
+                        ? 'Rate Your Resort Stay'
+                        : '评价本次度假行程'}
                     </h2>
                     <p className="text-[11px] text-[var(--tx2)] mt-0.5 tabular-nums truncate">
                       {translatePackageTitle(reviewTarget.packageTitle, locale)} ·{' '}
@@ -546,70 +455,113 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                 </button>
               </div>
 
-              <div role="note" className="rounded-xl border border-[var(--pri)]/20 bg-[var(--pri-xl)]/65 px-3 py-2 text-[10px] leading-relaxed text-[var(--tx2)]">
-                {isEn
-                  ? 'Completed order only. This demo saves text on this device; it is not sent to the merchant or published.'
-                  : '仅已完成订单可写。当前是本机演示草稿，不会发送给商家，也不会公开发布。'}
-              </div>
-
               <div
                 className={`rounded-2xl border p-3.5 text-center space-y-2 transition-colors duration-200 ${
                   isReviewSublimating
                     ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/55'
+                    : draftRating === 5
+                    ? 'bg-amber-50/45 dark:bg-amber-950/20 border-amber-200/75 dark:border-amber-700/40'
                     : 'bg-[var(--bg)] border-[var(--line)]'
                 }`}
               >
-                <div className="flex items-center justify-center gap-1.5">
-                  {[1, 2, 3, 4, 5].map((star, idx) => {
-                    const active = star <= draftRating;
-                    return (
-                      <button
-                        key={star}
-                        type="button"
-                        disabled={isReviewSublimating}
-                        onClick={() => {
-                          onChangeDraftRating(star);
-                          onSetReviewError(null);
-                        }}
-                        aria-label={`${star} star rating`}
-                        aria-pressed={active}
-                        className="w-11 h-11 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-90"
-                      >
-                        <motion.span
-                          animate={
-                            isReviewSublimating && active && !powerSavingMode
-                              ? {
-                                  rotate: [0, -10, 14, 0],
-                                  scale: [1, 1.16, 1],
-                                }
-                              : { rotate: 0, scale: 1 }
-                          }
-                          transition={{
-                            duration: 0.28,
-                            delay: idx * 0.025,
-                            ease: APPLE_EASE,
-                          }}
-                          className="inline-flex items-center justify-center"
-                        >
-                          <Star
-                            className={`w-7 h-7 transition-colors ${
-                              active
-                                ? 'fill-amber-400 text-amber-500'
-                                : 'text-slate-300'
-                            }`}
-                          />
-                        </motion.span>
-                      </button>
-                    );
-                  })}
+                <div className="flex items-center justify-center">
+                  <StarBurstRating
+                    value={draftRating}
+                    onChange={(star) => {
+                      onChangeDraftRating(star);
+                      onSetReviewError(null);
+                    }}
+                    disabled={isReviewSublimating}
+                    celebrateActive={isReviewSublimating}
+                    powerSavingMode={powerSavingMode}
+                    size="md"
+                    isEn={isEn}
+                  />
                 </div>
-                <div className="text-xs font-extrabold text-[var(--tx)] tabular-nums">
+                <motion.div
+                  key={`${draftRating}-${locale}`}
+                  initial={powerSavingMode ? false : { opacity: 0.65, y: 3, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={powerSavingMode ? { duration: 0.1 } : APPLE_SPRING_SNAPPY}
+                  className="text-xs font-extrabold text-[var(--tx)] tabular-nums"
+                >
                   {draftRating}.0 {isEn ? 'Stars' : '分'} ·{' '}
-                  <span className="text-[var(--pri-d)]">
+                  <span
+                    className={
+                      draftRating === 5
+                        ? 'text-amber-600 dark:text-amber-300'
+                        : 'text-[var(--pri-d)]'
+                    }
+                  >
                     {RATING_LABELS_BY_LOCALE[locale][draftRating]}
                   </span>
-                </div>
+                </motion.div>
               </div>
+
+              {draftDimensions && onChangeDraftDimensions && (
+                <div className="rounded-2xl bg-[var(--bg)] border border-[var(--line)] p-3 space-y-2">
+                  <div className="text-[11px] font-bold text-[var(--tx2)]">
+                    {isEn
+                      ? 'Dimension Scores (Service · Environment · Transport · Facilities)'
+                      : '四维体验分项打分（同步套餐口碑雷达图）'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { key: 'service', label: isEn ? 'Service' : '服务' },
+                        { key: 'environment', label: isEn ? 'Env' : '环境' },
+                        { key: 'transport', label: isEn ? 'Transit' : '交通' },
+                        { key: 'facilities', label: isEn ? 'Facilities' : '设施' },
+                      ] as Array<{
+                        key: keyof BookingReviewDimensions;
+                        label: string;
+                      }>
+                    ).map((dim) => {
+                      const val = draftDimensions[dim.key];
+                      return (
+                        <div
+                          key={dim.key}
+                          className="flex items-center justify-between gap-1.5 rounded-xl bg-[var(--card)] border border-[var(--line2)] px-2.5 py-1.5"
+                        >
+                          <span className="text-[11px] font-bold text-[var(--tx)]">
+                            {dim.label}
+                          </span>
+                          <div
+                            className="inline-flex items-center gap-0.5"
+                            role="group"
+                            aria-label={`${dim.label}`}
+                          >
+                            {[1, 2, 3, 4, 5].map((n) => (
+                              <button
+                                key={n}
+                                type="button"
+                                disabled={isReviewSublimating}
+                                aria-label={`${dim.label} ${n}`}
+                                onClick={() => {
+                                  triggerHapticFeedback('tap', !powerSavingMode);
+                                  onChangeDraftDimensions({
+                                    ...draftDimensions,
+                                    [dim.key]: n,
+                                  });
+                                }}
+                                className="p-0.5 cursor-pointer disabled:opacity-50"
+                              >
+                                <Star
+                                  className={`w-3 h-3 ${
+                                    n <= val
+                                      ? 'fill-amber-400 text-amber-400'
+                                      : 'text-[var(--line)]'
+                                  }`}
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <div className="text-[11px] font-bold text-[var(--tx2)]">
@@ -644,7 +596,7 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                     htmlFor="order-review-comment"
                     className="text-[11px] font-bold text-[var(--tx2)]"
                   >
-                    {isEn ? 'Local draft text' : '体验内容 · 本机草稿'}
+                    {isEn ? 'Your Review' : '撰写点评'}
                   </label>
                   <span className="text-[10.5px] text-[var(--tx3)] tabular-nums">
                     {draftComment.length}/200
@@ -672,70 +624,6 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                     {reviewError}
                   </p>
                 )}
-              </div>
-
-              <button type="button" onClick={() => {
-                const title = translatePackageTitle(reviewTarget.packageTitle, locale);
-                const tags = draftTags.length ? `${isEn ? 'Highlights' : '标签'}：${draftTags.join('、')}` : '';
-                onChangeDraftComment([title, `${draftRating} ${isEn ? 'stars' : '星'}`, tags].filter(Boolean).join(' · ') + (isEn ? '. Please edit to reflect your actual experience.' : '。请根据本人真实体验补充修改。'));
-                onSetReviewError(null);
-              }} className="text-[10px] font-bold text-[var(--pri-d)] underline underline-offset-2">{isEn ? 'Generate review draft' : '智能生成评价草稿'}</button>
-              <p className="text-[9px] text-[var(--tx3)]">{isEn ? 'Template uses only package name, rating and selected tags; edit based on your real experience. Never published.' : '模板仅根据套餐名、当前星级和已选标签生成，请本人按真实体验编辑；内容不会发布。'}</p>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-[var(--tx2)]">
-                    {isEn ? 'Photos / short videos (saved locally)' : '照片 / 短视频（保存在本机）'}
-                  </span>
-                  <span className="text-[9px] text-[var(--tx3)]">最多 6 个</span>
-                </div>
-                <input
-                  ref={reviewMediaInputRef}
-                  type="file"
-                  accept="image/*,video/*"
-                  multiple
-                  className="sr-only"
-                  aria-label={isEn ? 'Choose review photos or videos' : '选择评价照片或短视频'}
-                  onChange={handleReviewMediaChange}
-                />
-                <button
-                  type="button"
-                  onClick={() => reviewMediaInputRef.current?.click()}
-                  disabled={reviewMedia.length >= 6 || isReviewSublimating}
-                  className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-dashed border-[var(--pri)]/50 bg-[var(--bg)] px-3 text-[10px] font-extrabold text-[var(--pri-d)] disabled:opacity-45 dark:text-[var(--pri)]"
-                >
-                  <ImagePlus className="h-4 w-4" />
-                  <Video className="h-4 w-4" />
-                  {isEn ? 'Choose media' : '选择媒体'}
-                </button>
-                {reviewMediaPreviews.length > 0 && (
-                  <div className="grid grid-cols-3 gap-2">
-                    {reviewMediaPreviews.map(({ file, id, url }) => (
-                      <div key={id} className="relative aspect-square overflow-hidden rounded-xl border border-[var(--line)] bg-black/5">
-                        {file.type.startsWith('video/') ? (
-                          <video src={url} controls playsInline preload="metadata" className="h-full w-full object-cover" aria-label={`视频预览：${file.name}`} />
-                        ) : (
-                          <img src={url} alt={`体验照片预览：${file.name}`} className="h-full w-full object-cover" />
-                        )}
-                        <button
-                          type="button"
-                          aria-label={`移除${file.name}`}
-                          onClick={() => setReviewMedia((current) => current.filter((item) => item !== file))}
-                          className="absolute right-1 top-1 grid h-7 w-7 place-items-center rounded-full bg-black/65 text-white"
-                        ><X className="h-3.5 w-3.5" /></button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <p className="text-[9.5px] leading-relaxed text-[var(--tx3)]" role="status" aria-live="polite">
-                  {reviewMediaStatus || (reviewMedia.length > 0
-                    ? isEn
-                      ? `${reviewMedia.length} attachment${reviewMedia.length === 1 ? '' : 's'} will be saved locally with the draft.`
-                      : `${reviewMedia.length} 个附件将在保存评价草稿时写入本机。`
-                    : isEn
-                      ? 'Add up to 6 photos or short videos. Files are stored only on this device after saving the draft.'
-                      : '最多添加 6 张照片或短视频；保存草稿后仅存于本机，不会上传或公开。')}
-                </p>
               </div>
 
               <motion.button
@@ -773,11 +661,11 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                 <span>
                   {isReviewSublimating
                     ? isEn
-                      ? 'Local Draft Saved'
-                      : '本机草稿已保存'
+                      ? 'Review Saved'
+                      : '已好评闭环'
                     : isEn
-                    ? 'Save Local Draft'
-                    : '保存本机草稿'}
+                    ? 'Submit Review'
+                    : '提交评价'}
                 </span>
               </motion.button>
             </motion.form>
@@ -1018,33 +906,6 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                           Date.now(),
                           locale
                         );
-                        if (toolboxOrder.isDemoOrder) {
-                          const demoStageLabels = isEn
-                            ? {
-                                pending_payment: 'Demo pending · no charge',
-                                active: 'Demo confirmed · no inventory held',
-                                completed: 'Demo flow completed',
-                                cancelled: 'Demo ended · no transaction',
-                                refunding: 'Demo after-sales in progress',
-                                refunded: 'Demo ended · no refund issued',
-                              }
-                            : {
-                                pending_payment: '待确认演示 · 未扣款',
-                                active: '演示已确认 · 未锁库存',
-                                completed: '演示流程完成',
-                                cancelled: '演示已结束 · 未发生交易',
-                                refunding: '售后演示处理中',
-                                refunded: '演示流程结束 · 未发生实际退款',
-                              };
-                          const timerText = info.deadline.hasDeadline
-                            ? `${isEn ? 'Demo timer' : '演示时限'} ${
-                                isEn
-                                  ? info.deadline.remainingTextEn
-                                  : info.deadline.remainingTextZh
-                              }`
-                            : isEn ? 'No active timer' : '无待办时限';
-                          return `${demoStageLabels[toolboxOrder.status]} · ${timerText}`;
-                        }
                         return isEn
                           ? `${info.stageTitleEn} · ${info.deadline.remainingTextEn}`
                           : `${info.stageTitleZh} · ${
@@ -1315,11 +1176,7 @@ export const ItineraryActionModals: React.FC<ItineraryActionModalsProps> = ({
                 {deleteConfirmOrder.checkInDate} · {deleteConfirmOrder.id}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/45 text-rose-700 dark:text-rose-300 font-bold text-[10px] shrink-0">
-                {deleteConfirmOrder.isDemoOrder
-                  ? isEn
-                    ? 'Demo ended'
-                    : '演示已结束'
-                  : deleteConfirmOrder.status === 'refunded'
+                {deleteConfirmOrder.status === 'refunded'
                   ? isEn
                     ? 'Refunded'
                     : '已退款'

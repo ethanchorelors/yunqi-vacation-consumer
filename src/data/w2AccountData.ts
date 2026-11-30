@@ -176,10 +176,6 @@ export function maskPhoneNumber(raw: string): string {
 }
 
 export function getRequiredTravelerCount(guestsLabel: string): number {
-  const familyMatch = /(\d+)\s*大\s*(\d+)\s*小/.exec(guestsLabel);
-  if (familyMatch) {
-    return Math.min(6, Math.max(1, Number(familyMatch[1]) + Number(familyMatch[2])));
-  }
   const match = /(\d+)/.exec(guestsLabel);
   if (match) {
     return Math.min(6, Math.max(1, Number(match[1])));

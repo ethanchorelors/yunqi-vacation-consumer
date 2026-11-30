@@ -27,7 +27,6 @@ export const StepOutfitAccordion: React.FC<StepOutfitAccordionProps> = ({
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [aiTip, setAiTip] = useState<StepOutfitGuidance | null>(null);
   const [loading, setLoading] = useState(false);
-  const [aiNotice, setAiNotice] = useState<string | null>(null);
 
   const localTip = useMemo(
     () => buildStepOutfitGuidance(order, step, locale),
@@ -39,70 +38,46 @@ export const StepOutfitAccordion: React.FC<StepOutfitAccordionProps> = ({
   const handleFetchAi = async () => {
     if (loading || !isOnline) return;
     setLoading(true);
-    setAiNotice(null);
     try {
       const snap = getStepWeatherSnapshot(order, step.day);
       const res = await fetch('/api/itinerary/step-outfit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          order: {
-            id: order.id,
-            packageTitle: order.packageTitle,
-            destination: order.destination,
-            theme: order.theme,
-            checkInDate: order.checkInDate,
-            guests: order.guests,
-          },
+          destination: order.destination,
           step: {
-            id: step.id,
             day: step.day,
             time: step.time,
             title: step.title,
             location: step.location,
             merchant: step.merchant,
           },
-          stepDateYmd: snap.dateYmd,
+          weather: snap,
           locale,
         }),
       });
-      const contentType = res.headers.get('content-type') ?? '';
-      const json = contentType.includes('application/json') ? (await res.json()) as {
+      const json = (await res.json()) as {
         advice?: {
           headline?: string;
-          topLayer?: string;
-          bottomAndFootwear?: string;
+          layers?: string[];
+          footwear?: string;
           accessories?: string[];
-          environmentTip?: string;
         };
-        error?: string;
-        weather?: {
-          providerLabel?: string;
-          dateYmd?: string;
-          condition?: string;
-          tempCurrent?: number;
-        };
-      } : null;
-      if (!res.ok) throw new Error(json?.error || '在线穿搭建议暂不可用');
-      if (!json?.advice?.headline) throw new Error('在线穿搭建议暂不可用');
-      const advice = json.advice;
-      const weatherBadge = json.weather
-        ? `${json.weather.providerLabel ? `${json.weather.providerLabel} · ` : ''}${json.weather.dateYmd ?? ''} ${json.weather.condition ?? ''}${typeof json.weather.tempCurrent === 'number' ? ` ${json.weather.tempCurrent}°C` : ''}`.trim()
-        : localTip.weatherBadge;
-      setAiTip({
-        headline: advice.headline || localTip.headline,
-        layers: advice.topLayer ? [advice.topLayer] : localTip.layers,
-        footwear: advice.bottomAndFootwear || localTip.footwear,
-        accessories: advice.accessories?.length ? advice.accessories : localTip.accessories,
-        environmentTip: advice.environmentTip,
-        weatherBadge,
-        source: 'ai',
-      });
-      setAiNotice(null);
+      };
+      if (res.ok && json.advice?.headline) {
+        setAiTip({
+          headline: json.advice.headline,
+          layers: json.advice.layers?.length ? json.advice.layers : localTip.layers,
+          footwear: json.advice.footwear || localTip.footwear,
+          accessories: json.advice.accessories?.length
+            ? json.advice.accessories
+            : localTip.accessories,
+          weatherBadge: localTip.weatherBadge,
+          source: 'ai',
+        });
+      }
     } catch {
-      setAiNotice(isEn
-        ? 'Online outfit service is not connected; local demo advice remains available.'
-        : '在线穿搭服务暂未接入，当前继续显示本地规则建议。');
+      // Keep local engine outfit tip silently
     } finally {
       setLoading(false);
     }
@@ -156,7 +131,6 @@ export const StepOutfitAccordion: React.FC<StepOutfitAccordionProps> = ({
               </button>
             )}
           </div>
-          {aiNotice && <p role="status" className="rounded-xl bg-amber-50 px-2.5 py-2 text-[10px] leading-4 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{aiNotice}</p>}
 
           <div className="space-y-1 text-[var(--tx2)]">
             <div>
@@ -177,7 +151,6 @@ export const StepOutfitAccordion: React.FC<StepOutfitAccordionProps> = ({
               </span>
               {activeTip.accessories.join('、')}
             </div>
-            {activeTip.environmentTip && <div><span className="font-bold text-[var(--tx)]">{isEn ? 'Environment: ' : '环境提醒：'}</span>{activeTip.environmentTip}</div>}
           </div>
         </div>
       )}

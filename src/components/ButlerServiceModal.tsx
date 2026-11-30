@@ -9,6 +9,7 @@ import {
   Camera,
   Car,
   CheckCircle2,
+  ChevronLeft,
   ChevronRight,
   ClipboardList,
   CloudLightning,
@@ -22,6 +23,7 @@ import {
   Luggage,
   MapPin,
   MessageSquare,
+  Mic,
   QrCode,
   Receipt,
   RotateCw,
@@ -38,7 +40,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { animate, AnimatePresence, motion, useMotionValue } from 'motion/react';
 import {
   ExpandableCollapse,
   MotionSheet,
@@ -66,8 +68,19 @@ import {
   ButlerAiCapability,
   ButlerAiChatMessage,
   ButlerAiRecommendationItem,
+  ButlerVoiceControlCommand,
+  ButlerVoiceToneAnalysis,
 } from '../types/butlerAi';
-import { fetchButlerAiAssistant } from '../utils/butlerAiEngine';
+import {
+  fetchButlerAiAssistant,
+  submitButlerVoiceCommand,
+} from '../utils/butlerAiEngine';
+import {
+  ButlerVoiceControlDock,
+  CapturedVoicePayload,
+  UserVoiceToneBadge,
+  VoiceCommandExecutionChip,
+} from './ButlerVoiceControlDock';
 import {
   playArHudActivateSound,
   playArShutterSound,
@@ -75,9 +88,11 @@ import {
 } from '../utils/haptics';
 import {
   APPLE_EASE,
+  APPLE_SPRING_BOUNCY,
   APPLE_SPRING_GENTLE,
   APPLE_SPRING_SNAPPY,
 } from '../utils/motionPrimitives';
+import { triggerSquashImpulse } from '../utils/bouncyPhysics';
 import {
   evaluateSevereWeatherAlert,
   fetchDestinationForecast,
@@ -91,11 +106,16 @@ import {
   ButlerReactionConfig,
   ButlerReactionKind,
   getButlerReactionConfig,
+  PersonaEmotionProfile,
+  pickWeightedButlerReaction,
+  resolvePersonaEmotionProfile,
 } from '../data/butlerReactionConfig';
 import {
+  BUTLER_SEMANTIC_FEEDBACK,
   ButlerReactionFaceSvg,
   ButlerReactionOverlayParticles,
 } from './ButlerReactionSvgLibrary';
+import { isStaticDemo } from '../utils/staticDemo';
 
 const BUTLER_MODAL_REACTIONS: ButlerReactionConfig[] = BUTLER_REACTION_CONFIGS;
 
@@ -1845,14 +1865,39 @@ const HIGH_ORDER_EMOTION_RULES: HighOrderLexiconRule[] = [
   },
 ];
 
+function pickPersonaWeightedReaction(
+  candidates: ButlerReactionKind[],
+  weights: Record<ButlerReactionKind, number>
+): ButlerReactionKind {
+  let best = candidates[0];
+  let bestWeight = -1;
+  for (const kind of candidates) {
+    const w = weights[kind] ?? 1;
+    if (w > bestWeight) {
+      bestWeight = w;
+      best = kind;
+    }
+  }
+  return best;
+}
+
 function mapEmotionToReactionKind(params: {
   emotion: ButlerReplyEmotion;
   combinedText: string;
   actionCard?: ButlerAiActionCard;
   recommendations?: ButlerAiRecommendationItem[];
   ticketStatus?: ButlerRequestStatus;
+  personaProfile?: PersonaEmotionProfile;
 }): ButlerReactionKind {
-  const { emotion, combinedText, actionCard, recommendations, ticketStatus } = params;
+  const {
+    emotion,
+    combinedText,
+    actionCard,
+    recommendations,
+    ticketStatus,
+    personaProfile,
+  } = params;
+  const weights = personaProfile?.reactionWeights;
 
   switch (emotion) {
     case 'surprised':
@@ -1862,11 +1907,27 @@ function mapEmotionToReactionKind(params: {
     case 'reassuring':
       return 'supercharge';
     case 'thoughtful':
+      if (weights && personaProfile?.archetype === 'relaxation') {
+        return pickPersonaWeightedReaction(['singing', 'dizzy'], weights);
+      }
       return 'dizzy';
     case 'happy':
+      if (weights) {
+        return pickPersonaWeightedReaction(
+          ['tickle', 'surprise', 'singing', 'playful'],
+          weights
+        );
+      }
       return 'tickle';
     case 'festive':
-      return /惊喜|礼遇|升级|烟花|福利/.test(combinedText) ? 'surprise' : 'tickle';
+      if (/惊喜|礼遇|升级|烟花|福利/.test(combinedText)) return 'surprise';
+      if (weights) {
+        return pickPersonaWeightedReaction(
+          ['tickle', 'surprise', 'playful'],
+          weights
+        );
+      }
+      return 'tickle';
     case 'enthusiastic': {
       const hasHighMatch = (recommendations ?? []).some((r) =>
         /9\d%|100%/.test(r.badge ?? '')
@@ -1874,7 +1935,14 @@ function mapEmotionToReactionKind(params: {
       if (hasHighMatch || /惊喜|独家|隐藏|升级|88折/.test(combinedText)) {
         return 'surprise';
       }
-      return actionCard?.type === 'view_package' ? 'surprise' : 'tickle';
+      if (actionCard?.type === 'view_package') return 'surprise';
+      if (weights) {
+        return pickPersonaWeightedReaction(
+          ['surprise', 'tickle', 'singing', 'playful'],
+          weights
+        );
+      }
+      return 'tickle';
     }
     case 'attentive': {
       if (
@@ -1891,6 +1959,12 @@ function mapEmotionToReactionKind(params: {
       if (ticketStatus === 'ready' || ticketStatus === 'completed') {
         return 'supercharge';
       }
+      if (weights) {
+        return pickPersonaWeightedReaction(
+          ['singing', 'tickle', 'supercharge'],
+          weights
+        );
+      }
       return 'singing';
   }
 }
@@ -1906,11 +1980,13 @@ function analyzeButlerHighOrderEmotion(params: {
   actionCard?: ButlerAiActionCard;
   recommendations?: ButlerAiRecommendationItem[];
   ticketStatus?: ButlerRequestStatus;
+  vacationPersona?: VacationPersonaResult | null;
 }): ButlerHighOrderEmotionResult {
   const rawLabel = (params.emotionLabel ?? '').trim();
   const combinedText = `${params.tag ?? ''} ${params.userPromptText ?? ''} ${params.text ?? ''}`;
   const isValidExplicitEmotion =
     params.emotion !== undefined && VALID_EMOTION_SET.has(params.emotion);
+  const personaProfile = resolvePersonaEmotionProfile(params.vacationPersona);
 
   const scores: Record<ButlerReplyEmotion, number> = {
     happy: 0,
@@ -1923,6 +1999,19 @@ function analyzeButlerHighOrderEmotion(params: {
     surprised: 0,
     playful: 0,
   };
+
+  // 0. 度假人格画像情感先验加权（探索型偏热情/惊喜/俏皮，休憩型偏温情/关切/轻哼等）
+  if (params.vacationPersona) {
+    (
+      Object.entries(personaProfile.emotionBoosts) as Array<
+        [ButlerReplyEmotion, number]
+      >
+    ).forEach(([emo, boost]) => {
+      if (typeof boost === 'number') {
+        scores[emo] += boost;
+      }
+    });
+  }
 
   if (isValidExplicitEmotion && params.emotion) {
     scores[params.emotion] += 2.6;
@@ -2014,6 +2103,7 @@ function analyzeButlerHighOrderEmotion(params: {
     actionCard: params.actionCard,
     recommendations: params.recommendations,
     ticketStatus: params.ticketStatus,
+    personaProfile: params.vacationPersona ? personaProfile : undefined,
   });
   const reactionConfig = getButlerReactionConfig(reactionId);
 
@@ -2078,6 +2168,7 @@ function resolveButlerEmotion(params: {
   actionCard?: ButlerAiActionCard;
   recommendations?: ButlerAiRecommendationItem[];
   ticketStatus?: ButlerRequestStatus;
+  vacationPersona?: VacationPersonaResult | null;
 }): ButlerHighOrderEmotionResult {
   return analyzeButlerHighOrderEmotion(params);
 }
@@ -2086,6 +2177,7 @@ const ButlerEmotionAvatar: React.FC<{
   emotion: ButlerReplyEmotion;
   emotionLabel: string;
   reactionId?: ButlerReactionKind;
+  preferredHappyReaction?: ButlerReactionKind;
   isKeyDecisionMoment?: boolean;
   decisionCueLabel?: string;
   size?: 'sm' | 'md';
@@ -2096,6 +2188,7 @@ const ButlerEmotionAvatar: React.FC<{
   emotion,
   emotionLabel,
   reactionId,
+  preferredHappyReaction = 'tickle',
   isKeyDecisionMoment = false,
   decisionCueLabel,
   size = 'md',
@@ -2105,34 +2198,126 @@ const ButlerEmotionAvatar: React.FC<{
 }) => {
   const meta = EMOTION_THEME_META[emotion];
   const resolvedReactionId = reactionId ?? meta.defaultReactionId;
-  const reactionConfig = getButlerReactionConfig(resolvedReactionId);
+  const [tapBurstNonce, setTapBurstNonce] = useState(0);
+  const [isAvatarHolding, setIsAvatarHolding] = useState(false);
+  const [morphedHappyReaction, setMorphedHappyReaction] =
+    useState<ButlerReactionKind | null>(null);
+  const [haloSettlePulse, setHaloSettlePulse] = useState<{
+    key: number;
+    color: string;
+    scalePeak: number;
+  } | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const revertTimerRef = useRef<number | null>(null);
+  const haloPulseClearTimerRef = useRef<number | null>(null);
+  const pendingMorphHaloRef = useRef(false);
+  const suppressNextClickRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
+      if (revertTimerRef.current !== null) {
+        window.clearTimeout(revertTimerRef.current);
+      }
+      if (haloPulseClearTimerRef.current !== null) {
+        window.clearTimeout(haloPulseClearTimerRef.current);
+      }
+    };
+  }, []);
+
+  const displayedReactionId: ButlerReactionKind = isAvatarHolding
+    ? 'pouty'
+    : morphedHappyReaction ?? resolvedReactionId;
+  const reactionConfig = getButlerReactionConfig(displayedReactionId);
   const isSm = size === 'sm';
   const breathSec =
     active || isKeyDecisionMoment
       ? Math.max(1.45, meta.breathDuration * 0.65)
       : meta.breathDuration;
 
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    setIsAvatarHolding(false);
+  };
+
   return (
     <motion.button
       type="button"
-      onClick={() => onTriggerReaction?.(resolvedReactionId, decisionCueLabel)}
+      onPointerDown={(e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        suppressNextClickRef.current = false;
+        clearHoldTimer();
+        setIsAvatarHolding(true);
+        holdTimerRef.current = window.setTimeout(() => {
+          holdTimerRef.current = null;
+          suppressNextClickRef.current = true;
+          setIsAvatarHolding(false);
+          const happyTarget: ButlerReactionKind =
+            resolvedReactionId === preferredHappyReaction
+              ? resolvedReactionId === 'tickle'
+                ? 'singing'
+                : 'tickle'
+              : preferredHappyReaction;
+          const semanticSpec = BUTLER_SEMANTIC_FEEDBACK[happyTarget];
+          pendingMorphHaloRef.current = true;
+          setMorphedHappyReaction(happyTarget);
+          setTapBurstNonce((n) => n + 1);
+          onTriggerReaction?.(happyTarget, semanticSpec.cueBadge);
+          if (revertTimerRef.current !== null) {
+            window.clearTimeout(revertTimerRef.current);
+          }
+          revertTimerRef.current = window.setTimeout(() => {
+            setMorphedHappyReaction(null);
+            revertTimerRef.current = null;
+          }, 3400);
+        }, 380);
+      }}
+      onPointerUp={() => {
+        clearHoldTimer();
+      }}
+      onPointerCancel={() => {
+        clearHoldTimer();
+      }}
+      onPointerLeave={() => {
+        clearHoldTimer();
+      }}
+      onClick={() => {
+        if (suppressNextClickRef.current) {
+          suppressNextClickRef.current = false;
+          return;
+        }
+        setTapBurstNonce((n) => n + 1);
+        onTriggerReaction?.(resolvedReactionId, decisionCueLabel);
+      }}
       initial={powerSavingMode ? false : { opacity: 0, scale: 0.72, rotate: -6 }}
       animate={
         powerSavingMode
           ? { opacity: 1, scale: 1, rotate: 0 }
+          : isAvatarHolding
+          ? { opacity: 1, scale: 0.91, y: 0.5, rotate: -2 }
           : {
               opacity: 1,
               scale:
-                active || isKeyDecisionMoment
+                active || isKeyDecisionMoment || morphedHappyReaction
                   ? [1, 1.075, 1]
                   : [1, 1.032, 1],
-              y: active || isKeyDecisionMoment ? [0, -2, 0] : [0, -0.9, 0],
+              y:
+                active || isKeyDecisionMoment || morphedHappyReaction
+                  ? [0, -2, 0]
+                  : [0, -0.9, 0],
               rotate: 0,
             }
       }
       whileTap={powerSavingMode ? undefined : { scale: 0.9 }}
       transition={
         powerSavingMode
+          ? APPLE_SPRING_SNAPPY
+          : isAvatarHolding
           ? APPLE_SPRING_SNAPPY
           : {
               opacity: { duration: 0.28 },
@@ -2149,9 +2334,9 @@ const ButlerEmotionAvatar: React.FC<{
               },
             }
       }
-      title={`高阶情绪感知：${emotionLabel}（动效：${reactionConfig.badge}，轻触重播）`}
-      aria-label={`管家情绪：${emotionLabel}，轻触重播表情动效`}
-      className={`relative overflow-visible shrink-0 flex items-center justify-center border shadow-2xs select-none cursor-pointer ${
+      title={`高阶情绪感知：${emotionLabel}（动效：${reactionConfig.badge}，轻触重播 · 长按表情变形）`}
+      aria-label={`管家情绪：${emotionLabel}，轻触重播或长按平滑变形`}
+      className={`touch-none relative overflow-visible shrink-0 flex items-center justify-center border shadow-2xs select-none cursor-pointer transition-colors duration-350 ${
         isSm ? 'w-6 h-6 rounded-[9px]' : 'w-8 h-8 rounded-[11px]'
       } ${meta.containerClass}`}
     >
@@ -2161,11 +2346,11 @@ const ButlerEmotionAvatar: React.FC<{
           aria-hidden="true"
           animate={{
             scale:
-              active || isKeyDecisionMoment
+              active || isKeyDecisionMoment || isAvatarHolding
                 ? [0.95, 1.28, 0.95]
                 : [0.96, 1.15, 0.96],
             opacity:
-              active || isKeyDecisionMoment
+              active || isKeyDecisionMoment || isAvatarHolding
                 ? [0.38, 0.82, 0.38]
                 : [0.22, 0.52, 0.22],
           }}
@@ -2178,21 +2363,67 @@ const ButlerEmotionAvatar: React.FC<{
         />
       )}
 
-      {/* 关键决策时刻外溢粒子（surprise / playful 等） */}
-      {isKeyDecisionMoment && !isSm && (
-        <ButlerReactionOverlayParticles
-          reactionId={resolvedReactionId}
-          compact
-          powerSavingMode={powerSavingMode}
+      {/* 关键决策时刻 / 活跃态 / 轻触与长按变形时的外溢粒子（覆盖全部 7 种表情） */}
+      {!isSm &&
+        (isKeyDecisionMoment ||
+          active ||
+          tapBurstNonce > 0 ||
+          morphedHappyReaction !== null) && (
+          <ButlerReactionOverlayParticles
+            key={`avatar-badge-particles-${displayedReactionId}-${tapBurstNonce}`}
+            reactionId={displayedReactionId}
+            compact
+            powerSavingMode={powerSavingMode}
+          />
+        )}
+
+      {/* 语义反馈层：长按变形路径落定后额外触发一次背景光晕缩放反馈 */}
+      {!powerSavingMode && haloSettlePulse && (
+        <motion.span
+          key={`semantic-halo-settle-${haloSettlePulse.key}`}
+          aria-hidden="true"
+          initial={{ scale: 0.94, opacity: 0.62 }}
+          animate={{
+            scale: [0.94, haloSettlePulse.scalePeak, 1.04],
+            opacity: [0.62, 0.24, 0],
+          }}
+          transition={{ duration: 0.62, ease: APPLE_EASE }}
+          className="pointer-events-none absolute -inset-[4px] rounded-[13px] z-0"
+          style={{
+            background: `radial-gradient(circle, ${haloSettlePulse.color} 0%, transparent 72%)`,
+            boxShadow: `0 0 12px ${haloSettlePulse.color}`,
+          }}
         />
       )}
 
-      {/* ButlerReactionConfig 统一 SVG 动效表情渲染 */}
+      {/* ButlerReactionConfig 统一 SVG 动效表情渲染（支持语义反馈层两段式 CSS d: path(...) 变形） */}
       <ButlerReactionFaceSvg
-        reactionId={resolvedReactionId}
-        accentColor={meta.accentColor}
+        reactionId={displayedReactionId}
+        accentColor={reactionConfig.accentColor}
         breathDuration={breathSec}
         powerSavingMode={powerSavingMode}
+        morphSpeed={
+          powerSavingMode ? 'none' : isAvatarHolding ? 'hold' : 'normal'
+        }
+        semanticMorphEnabled
+        onMorphComplete={(_completedKind, semantic) => {
+          if (powerSavingMode || isAvatarHolding) return;
+          if (!pendingMorphHaloRef.current) return;
+          pendingMorphHaloRef.current = false;
+          const pulseKey = Date.now();
+          setHaloSettlePulse({
+            key: pulseKey,
+            color: semantic.haloColor,
+            scalePeak: semantic.haloScalePeak,
+          });
+          if (haloPulseClearTimerRef.current !== null) {
+            window.clearTimeout(haloPulseClearTimerRef.current);
+          }
+          haloPulseClearTimerRef.current = window.setTimeout(() => {
+            setHaloSettlePulse((prev) => (prev?.key === pulseKey ? null : prev));
+            haloPulseClearTimerRef.current = null;
+          }, 680);
+        }}
         className={`relative z-10 ${isSm ? 'w-4 h-4' : 'w-5 h-5'}`}
         variant="bubble"
       />
@@ -2207,8 +2438,10 @@ const ButlerEmotionAvatar: React.FC<{
               : { scale: [0.9, 1.24, 0.9] }
           }
           transition={{ duration: 1.75, repeat: Infinity, ease: 'easeInOut' }}
-          className={`absolute -top-0.5 -right-0.5 z-20 rounded-full border border-white dark:border-slate-900 flex items-center justify-center ${
-            isSm ? 'w-2 h-2' : 'w-2.5 h-2.5'
+          className={`absolute z-20 rounded-full border border-white dark:border-slate-900 flex items-center justify-center ${
+            isSm
+              ? '-top-[1px] -right-[1px] w-2 h-2'
+              : '-top-0.5 -right-0.5 w-2.5 h-2.5'
           } ${reactionConfig.dotClass}`}
         >
           {!isSm && isKeyDecisionMoment && (
@@ -2485,7 +2718,7 @@ const ButlerSuccessParticleBurst: React.FC<{
       ref={anchorRef}
       key={burstKey}
       aria-hidden="true"
-      className="pointer-events-none absolute -top-2 left-8 z-30 flex items-center justify-center overflow-visible"
+      className="pointer-events-none absolute -top-2 left-8 z-40 flex items-center justify-center overflow-visible"
     >
       {/* 中心柔和成功光环扩散（随视口尺度平滑适配） */}
       <motion.span
@@ -3256,6 +3489,10 @@ export interface ButlerStatusPreviewItem {
   severity: 'severe' | 'warning' | 'active';
   eyebrow: string;
   metaLabel: string;
+  nodeLabel: string;
+  progressPercent: number;
+  progressLabel: string;
+  stepProgressText?: string;
   summary: string;
   targetTab: 'ai' | 'tickets';
   orderId: string | null;
@@ -3270,6 +3507,17 @@ export interface ButlerStatusPreviewItem {
 const URGENT_WEATHER_TICKET_REGEX =
   /气象研判|紧急预警|极端天气|强对流|雷暴|暴雨|大风|停航|封路|寒潮|暴雪|热浪/;
 
+const PREVIEW_TICKET_PROGRESS: Record<
+  ButlerRequestStatus,
+  { percent: number; label: string }
+> = {
+  accepted: { percent: 25, label: '已接单' },
+  in_progress: { percent: 55, label: '协调中' },
+  ready: { percent: 85, label: '已就绪' },
+  completed: { percent: 100, label: '已完成' },
+  cancelled: { percent: 0, label: '已撤回' },
+};
+
 function stripMarkdownPreview(raw: string): string {
   return raw
     .replace(/\[([^\]\n]+)\]\((?:https?:\/\/|www\.)[^)\s\n]+\)/gi, '$1')
@@ -3279,28 +3527,78 @@ function stripMarkdownPreview(raw: string): string {
     .trim();
 }
 
+function resolvePreviewNodeContext(
+  bookings: BookingOrder[],
+  orderId?: string | null,
+  stepId?: string,
+  scheduledTime?: string,
+  destination?: string
+): {
+  nodeLabel: string;
+  stepProgressText?: string;
+  orderStepRatio?: number;
+} {
+  const matchedOrder =
+    (orderId ? bookings.find((b) => b.id === orderId) : undefined) ??
+    (stepId
+      ? bookings.find((b) => b.steps?.some((s) => s.id === stepId))
+      : undefined) ??
+    (destination
+      ? bookings.find(
+          (b) =>
+            b.destination === destination &&
+            (b.status === 'active' || b.status === 'pending_payment')
+        )
+      : undefined);
+
+  const steps = matchedOrder?.steps ?? [];
+  const verifiedCount = steps.filter((s) => s.verified).length;
+  const totalSteps = steps.length;
+  const stepProgressText =
+    totalSteps > 0 ? `${verifiedCount}/${totalSteps} 节点已核销` : undefined;
+  const orderStepRatio =
+    totalSteps > 0 ? Math.round((verifiedCount / totalSteps) * 100) : undefined;
+
+  const exactStep = stepId
+    ? steps.find((s) => s.id === stepId)
+    : undefined;
+  const nextStep = steps.find((s) => !s.verified) ?? steps[0];
+  const targetStep = exactStep ?? nextStep;
+
+  if (targetStep) {
+    return {
+      nodeLabel: `${targetStep.day} ${targetStep.time} · ${targetStep.title}`,
+      stepProgressText,
+      orderStepRatio,
+    };
+  }
+
+  if (scheduledTime) {
+    return {
+      nodeLabel: `${destination || matchedOrder?.destination || '行程节点'} · ${scheduledTime}`,
+      stepProgressText,
+      orderStepRatio,
+    };
+  }
+
+  return {
+    nodeLabel: `${destination || matchedOrder?.destination || '行程'} · 管家节点`,
+    stepProgressText,
+    orderStepRatio,
+  };
+}
+
 export function resolveButlerStatusPreviewCandidates(
   bookings: BookingOrder[],
   butlerRequests: ButlerServiceRequest[]
 ): ButlerStatusPreviewItem[] {
   const candidates: ButlerStatusPreviewItem[] = [];
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
   const activeOrders = bookings.filter(
     (b) => b.status === 'active' || b.status === 'pending_payment'
-  ).filter((b) => {
-    const checkInDay = new Date(`${b.checkInDate}T00:00:00`);
-    return !Number.isNaN(checkInDay.getTime()) && checkInDay >= todayStart;
-  });
-  const activeTickets = butlerRequests.filter((r) => {
-    if (r.status === 'completed' || r.status === 'cancelled') return false;
-    const linkedOrder = r.orderId
-      ? bookings.find((booking) => booking.id === r.orderId)
-      : undefined;
-    if (!linkedOrder) return true;
-    const checkInDay = new Date(`${linkedOrder.checkInDate}T00:00:00`);
-    return Number.isNaN(checkInDay.getTime()) || checkInDay >= todayStart;
-  });
+  );
+  const activeTickets = butlerRequests.filter(
+    (r) => r.status !== 'completed' && r.status !== 'cancelled'
+  );
 
   // 1. 优先识别与实时气象/交通预警相关的待处理工单（直达工单对话流）
   const weatherTickets = activeTickets.filter((req) => {
@@ -3319,12 +3617,24 @@ export function resolveButlerStatusPreviewCandidates(
       latestMsg?.text ?? req.dispatchSummary ?? req.note
     );
     const statusLabel = BUTLER_STATUS_META[req.status].label;
+    const prog = PREVIEW_TICKET_PROGRESS[req.status];
+    const nodeCtx = resolvePreviewNodeContext(
+      bookings,
+      req.orderId,
+      req.stepId,
+      req.scheduledTime,
+      req.destination
+    );
     candidates.push({
       key: `weather-ticket:${req.id}:${req.updatedAt}`,
       kind: 'weather_alert',
       severity: 'severe',
       eyebrow: '紧急气象研判',
       metaLabel: `${req.destination} · ${statusLabel}`,
+      nodeLabel: nodeCtx.nodeLabel,
+      progressPercent: prog.percent,
+      progressLabel: prog.label,
+      stepProgressText: nodeCtx.stepProgressText,
       summary: previewText || req.title,
       targetTab: 'tickets',
       orderId: req.orderId ?? null,
@@ -3345,12 +3655,30 @@ export function resolveButlerStatusPreviewCandidates(
     );
     if (alreadyHasTicket) continue;
 
+    const nodeCtx = resolvePreviewNodeContext(
+      bookings,
+      order.id,
+      undefined,
+      undefined,
+      order.destination
+    );
+    const weatherPercent =
+      typeof nodeCtx.orderStepRatio === 'number' && nodeCtx.orderStepRatio > 0
+        ? Math.min(82, Math.max(28, nodeCtx.orderStepRatio))
+        : alert.level === 'severe'
+        ? 32
+        : 45;
+
     candidates.push({
       key: `weather-alert:${alert.id}:${alert.metricsLabel}`,
       kind: 'weather_alert',
       severity: alert.level,
       eyebrow: alert.level === 'severe' ? '紧急气象研判' : '实时气象研判',
       metaLabel: `${order.destination} · ${alert.metricsLabel}`,
+      nodeLabel: nodeCtx.nodeLabel,
+      progressPercent: weatherPercent,
+      progressLabel: alert.level === 'severe' ? '避险研判中' : '备选研判中',
+      stepProgressText: nodeCtx.stepProgressText,
       summary: alert.summaryZh,
       targetTab: 'ai',
       orderId: order.id,
@@ -3386,12 +3714,24 @@ export function resolveButlerStatusPreviewCandidates(
       latestMsg?.text ?? req.dispatchSummary ?? req.note
     );
     const statusLabel = BUTLER_STATUS_META[req.status].label;
+    const prog = PREVIEW_TICKET_PROGRESS[req.status];
+    const nodeCtx = resolvePreviewNodeContext(
+      bookings,
+      req.orderId,
+      req.stepId,
+      req.scheduledTime,
+      req.destination
+    );
     candidates.push({
       key: `pending-ticket:${req.id}:${req.status}:${req.updatedAt}`,
       kind: 'pending_service',
       severity: req.status === 'ready' ? 'warning' : 'active',
-      eyebrow: req.status === 'ready' ? '服务已就绪' : '待处理服务',
+      eyebrow: req.status === 'ready' ? '服务已就绪' : '服务调度中',
       metaLabel: `${req.destination} · ${statusLabel}`,
+      nodeLabel: nodeCtx.nodeLabel,
+      progressPercent: prog.percent,
+      progressLabel: prog.label,
+      stepProgressText: nodeCtx.stepProgressText,
       summary: `${req.title}：${previewText}`,
       targetTab: 'tickets',
       orderId: req.orderId ?? null,
@@ -3413,10 +3753,12 @@ export function resolveButlerStatusPreview(
 }
 
 interface ButlerStatusPreviewBubbleProps {
-  item: ButlerStatusPreviewItem;
+  items?: ButlerStatusPreviewItem[];
+  item?: ButlerStatusPreviewItem;
   powerSavingMode?: boolean;
-  placement?: 'screen-edge' | 'modal-edge';
+  placement?: 'screen-bottom' | 'modal-bottom' | 'screen-edge' | 'modal-edge';
   onJump: (item: ButlerStatusPreviewItem) => void;
+  onDismissItem?: (key: string) => void;
   onDismiss?: () => void;
   className?: string;
 }
@@ -3453,138 +3795,322 @@ function renderStatusPreviewIcon(item: ButlerStatusPreviewItem) {
 export const ButlerStatusPreviewBubble: React.FC<
   ButlerStatusPreviewBubbleProps
 > = ({
+  items,
   item,
   powerSavingMode = false,
-  placement = 'screen-edge',
+  placement = 'screen-bottom',
   onJump,
+  onDismissItem,
   onDismiss,
   className = '',
 }) => {
-  const isWeather = item.kind === 'weather_alert';
-  const isSevere = isWeather && item.severity === 'severe';
+  const normalizedItems = useMemo(() => {
+    if (items && items.length > 0) return items;
+    return item ? [item] : [];
+  }, [items, item]);
+
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
+  const suppressJumpRef = useRef(false);
+  const bubbleRecoilX = useMotionValue(0);
+  const bubbleScaleX = useMotionValue(1);
+  const bubbleScaleY = useMotionValue(1);
+
+  const safeIndex =
+    normalizedItems.length > 0
+      ? Math.min(activeIndex, normalizedItems.length - 1)
+      : 0;
+  const current = normalizedItems[safeIndex];
+
+  useEffect(() => {
+    if (activeIndex >= normalizedItems.length && normalizedItems.length > 0) {
+      setActiveIndex(normalizedItems.length - 1);
+    }
+  }, [activeIndex, normalizedItems.length]);
+
+  if (!current) return null;
+
+  const totalCount = normalizedItems.length;
+  const hasMultiple = totalCount > 1;
+  const isWeather = current.kind === 'weather_alert';
+  const isSevere = isWeather && current.severity === 'severe';
+  const isReady = !isWeather && current.progressPercent >= 85;
+  const isModalBar =
+    placement === 'modal-bottom' || placement === 'modal-edge';
+
+  const triggerBoundaryRebound = (dir: 1 | -1, impactPx = 560) => {
+    if (powerSavingMode) return;
+    bubbleRecoilX.set(dir * 8);
+    animate(bubbleRecoilX, 0, APPLE_SPRING_BOUNCY);
+    triggerSquashImpulse(bubbleScaleX, bubbleScaleY, 'x', impactPx);
+  };
+
+  const stepBy = (delta: 1 | -1) => {
+    if (!hasMultiple) return;
+    setSwipeDir(delta);
+    setActiveIndex((prev) => (prev + delta + totalCount) % totalCount);
+    triggerHapticFeedback('tap', !powerSavingMode);
+    triggerBoundaryRebound(delta === 1 ? -1 : 1, 520);
+  };
 
   const surfaceClass = isSevere
-    ? 'bg-rose-50/95 dark:bg-rose-950/92 border-rose-300/90 dark:border-rose-700/75 shadow-[0_12px_28px_-8px_rgba(225,29,72,0.3)]'
+    ? 'bg-rose-50/84 dark:bg-rose-950/84 border-rose-300/80 dark:border-rose-700/75 shadow-[0_10px_28px_-10px_rgba(225,29,72,0.34)]'
     : isWeather
-    ? 'bg-amber-50/95 dark:bg-amber-950/92 border-amber-300/90 dark:border-amber-700/75 shadow-[0_12px_28px_-8px_rgba(217,119,6,0.28)]'
-    : 'bg-[var(--card)]/96 border-[var(--pri)]/40 dark:border-[var(--pri)]/45 shadow-[0_12px_28px_-8px_rgba(13,148,136,0.32)]';
+    ? 'bg-amber-50/84 dark:bg-amber-950/84 border-amber-300/80 dark:border-amber-700/75 shadow-[0_10px_28px_-10px_rgba(217,119,6,0.3)]'
+    : `${
+        powerSavingMode
+          ? 'bg-[var(--card)]/92'
+          : 'bg-[var(--card)]/80 dark:bg-[#16171a]/82'
+      } border-white/45 dark:border-white/15 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.18)] dark:shadow-[0_10px_28px_-10px_rgba(0,0,0,0.45)]`;
 
   const eyebrowClass = isSevere
-    ? 'text-rose-800 dark:text-rose-200'
+    ? 'text-rose-700 dark:text-rose-300'
     : isWeather
-    ? 'text-amber-800 dark:text-amber-200'
+    ? 'text-amber-700 dark:text-amber-300'
+    : isReady
+    ? 'text-emerald-700 dark:text-emerald-300'
     : 'text-[var(--pri-d)] dark:text-[var(--pri)]';
 
   const iconBoxClass = isSevere
     ? 'bg-rose-500/15 dark:bg-rose-400/20'
     : isWeather
     ? 'bg-amber-500/15 dark:bg-amber-400/20'
+    : isReady
+    ? 'bg-emerald-500/15 dark:bg-emerald-400/20'
     : 'bg-[var(--pri-xl)]';
+
+  const progressFillClass = isSevere
+    ? 'bg-rose-500 dark:bg-rose-400'
+    : isWeather
+    ? 'bg-amber-500 dark:bg-amber-400'
+    : isReady
+    ? 'bg-emerald-500 dark:bg-emerald-400'
+    : 'bg-[var(--pri-d)] dark:bg-[var(--pri)]';
+
+  const handleDismissCurrent = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    triggerHapticFeedback('tap', !powerSavingMode);
+    if (onDismissItem) {
+      onDismissItem(current.key);
+    } else if (onDismiss) {
+      onDismiss();
+    }
+  };
 
   return (
     <motion.div
-      initial={
-        powerSavingMode ? { opacity: 0 } : { opacity: 0, x: 14, scale: 0.92 }
-      }
-      animate={
-        powerSavingMode
-          ? { opacity: 1, x: 0, scale: 1 }
-          : { opacity: 1, x: 0, scale: 1 }
-      }
+      initial={powerSavingMode ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.96 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={
         powerSavingMode
           ? { opacity: 0, transition: { duration: 0.1 } }
-          : { opacity: 0, x: 10, scale: 0.94, transition: { duration: 0.16 } }
+          : { opacity: 0, y: 12, scale: 0.96, transition: { duration: 0.16 } }
       }
       transition={
-        powerSavingMode ? { duration: 0.12 } : APPLE_SPRING_SNAPPY
+        powerSavingMode ? { duration: 0.12 } : APPLE_SPRING_BOUNCY
       }
+      style={{ x: bubbleRecoilX, scaleX: bubbleScaleX, scaleY: bubbleScaleY }}
       className={className}
     >
-      <motion.div
-        animate={
-          powerSavingMode
-            ? undefined
-            : {
-                y: [0, -3.5, 0],
-              }
-        }
-        transition={
-          powerSavingMode
-            ? undefined
-            : {
-                duration: 1.35,
-                repeat: Infinity,
-                repeatDelay: 1.55,
-                ease: APPLE_EASE,
-              }
-        }
-        className={`relative flex items-center gap-1 rounded-2xl border backdrop-blur-md transition-colors ${surfaceClass}`}
+      <div
+        role="region"
+        aria-roledescription={hasMultiple ? '可左右滑动的管家进度条' : '管家智能进度条'}
+        aria-label={`管家智能进度条：${current.nodeLabel}，${current.progressLabel} ${current.progressPercent}%`}
+        className={`relative overflow-hidden rounded-2xl border transition-colors ${
+          powerSavingMode ? '' : 'backdrop-blur-xl'
+        } ${surfaceClass} ${isModalBar ? 'px-3 py-2' : 'px-3 py-2.5'}`}
       >
-        <button
-          type="button"
-          onClick={() => {
-            triggerHapticFeedback('tap', !powerSavingMode);
-            onJump(item);
+        <motion.div
+          drag={powerSavingMode ? false : 'x'}
+          dragDirectionLock
+          dragConstraints={{ left: 0, right: 0 }}
+          dragElastic={hasMultiple ? 0.28 : 0.16}
+          dragTransition={{ bounceStiffness: 430, bounceDamping: 15 }}
+          style={{ touchAction: 'pan-y' }}
+          onDragStart={() => {
+            suppressJumpRef.current = true;
           }}
-          aria-label={`${item.eyebrow}（${item.metaLabel}）：${item.summary}，点击直接跳转对应对话流`}
-          className={`flex items-center gap-2 text-left cursor-pointer min-w-0 py-1.5 pl-2.5 ${
-            onDismiss ? 'pr-1' : 'pr-2.5'
-          } max-w-[205px] sm:max-w-[238px] active:scale-[0.98] transition-transform`}
+          onDragEnd={(_, info) => {
+            window.setTimeout(() => {
+              suppressJumpRef.current = false;
+            }, 60);
+            if (!hasMultiple) {
+              if (Math.abs(info.offset.x) > 10) {
+                triggerBoundaryRebound(info.offset.x > 0 ? -1 : 1, Math.max(460, Math.abs(info.velocity.x)));
+                triggerHapticFeedback('tap', !powerSavingMode);
+              }
+              return;
+            }
+            if (info.offset.x < -32 || info.velocity.x < -220) {
+              stepBy(1);
+            } else if (info.offset.x > 32 || info.velocity.x > 220) {
+              stepBy(-1);
+            } else if (Math.abs(info.offset.x) > 8) {
+              triggerBoundaryRebound(info.offset.x > 0 ? -1 : 1, 380);
+            }
+          }}
+          className="select-none"
         >
-          <span
-            className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${iconBoxClass}`}
-          >
-            {renderStatusPreviewIcon(item)}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1 min-w-0 text-[10.5px] font-extrabold leading-tight">
-              <span className={`shrink-0 ${eyebrowClass}`}>{item.eyebrow}</span>
-              <span className="text-[var(--tx3)] shrink-0">·</span>
-              <span className="text-[var(--tx2)] truncate tabular-nums">
-                {item.metaLabel}
-              </span>
-            </div>
-            <div className="flex items-center gap-1 min-w-0 mt-0.5 text-[10.5px] font-semibold text-[var(--tx)]">
-              <span className="truncate">{item.summary}</span>
-              {item.extraPendingCount > 0 && (
-                <span className="text-[9.5px] font-bold text-[var(--tx3)] shrink-0 tabular-nums">
-                  +{item.extraPendingCount}
-                </span>
-              )}
-              <ChevronRight className="w-3 h-3 text-[var(--tx3)] shrink-0" />
-            </div>
-          </div>
-        </button>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={current.key}
+              initial={
+                powerSavingMode
+                  ? { opacity: 0 }
+                  : { opacity: 0, x: swipeDir * 24 }
+              }
+              animate={{ opacity: 1, x: 0 }}
+              exit={
+                powerSavingMode
+                  ? { opacity: 0, transition: { duration: 0.08 } }
+                  : { opacity: 0, x: swipeDir * -24, transition: { duration: 0.14 } }
+              }
+              transition={
+                powerSavingMode ? { duration: 0.1 } : APPLE_SPRING_BOUNCY
+              }
+              className="space-y-1.5"
+            >
+              {/* 顶部紧凑单行：行程节点 + 管家进展 + 百分比与翻页控制 */}
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (suppressJumpRef.current) return;
+                    triggerHapticFeedback('tap', !powerSavingMode);
+                    onJump(current);
+                  }}
+                  aria-label={`${current.eyebrow}（${current.nodeLabel}，${current.progressLabel} ${current.progressPercent}%）：${current.summary}，点击直达处理`}
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer active:opacity-85 transition-opacity"
+                >
+                  <span
+                    className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${iconBoxClass}`}
+                  >
+                    {renderStatusPreviewIcon(current)}
+                  </span>
 
-        {onDismiss && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              triggerHapticFeedback('tap', !powerSavingMode);
-              onDismiss();
-            }}
-            aria-label="暂时收起状态预览气泡"
-            className="w-6 h-6 mr-1 rounded-full flex items-center justify-center text-[var(--tx3)] hover:text-[var(--tx)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer shrink-0 transition-colors"
-          >
-            <X className="w-3 h-3" />
-          </button>
-        )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0 text-[11px] leading-tight">
+                      <span className={`font-extrabold shrink-0 ${eyebrowClass}`}>
+                        {current.eyebrow}
+                      </span>
+                      <span className="text-[var(--tx3)] shrink-0">·</span>
+                      <span className="font-bold text-[var(--tx)] truncate">
+                        {current.nodeLabel}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 min-w-0 mt-0.5 text-[10.5px] font-medium text-[var(--tx2)]">
+                      <span className="truncate">{current.summary}</span>
+                      <ChevronRight className="w-3 h-3 text-[var(--tx3)] shrink-0" />
+                    </div>
+                  </div>
+                </button>
 
-        {placement === 'screen-edge' && (
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 border-t border-r ${
-              isSevere
-                ? 'bg-rose-50/95 dark:bg-rose-950/92 border-rose-300/90 dark:border-rose-700/75'
-                : isWeather
-                ? 'bg-amber-50/95 dark:bg-amber-950/92 border-amber-300/90 dark:border-amber-700/75'
-                : 'bg-[var(--card)]/96 border-[var(--pri)]/40 dark:border-[var(--pri)]/45'
-            }`}
-          />
-        )}
-      </motion.div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <div className="text-right pr-0.5 leading-tight">
+                    <div
+                      className={`text-[11px] font-extrabold tabular-nums ${eyebrowClass}`}
+                    >
+                      {current.progressPercent}%
+                    </div>
+                    <div className="text-[9.5px] font-semibold text-[var(--tx3)] whitespace-nowrap">
+                      {current.progressLabel}
+                    </div>
+                  </div>
+
+                  {hasMultiple && (
+                    <div
+                      className="flex items-center gap-0.5 pl-1 border-l border-[var(--line2)]"
+                      aria-label={`服务节点 ${safeIndex + 1} / ${totalCount}，左右滑动或点击箭头切换`}
+                    >
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          stepBy(-1);
+                        }}
+                        aria-label="上一条行程节点进展"
+                        className="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--tx2)] hover:text-[var(--tx)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer transition-colors"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-[10px] font-bold text-[var(--tx2)] tabular-nums min-w-[24px] text-center">
+                        {safeIndex + 1}/{totalCount}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          stepBy(1);
+                        }}
+                        aria-label="下一条行程节点进展"
+                        className="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--tx2)] hover:text-[var(--tx)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer transition-colors"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {(onDismissItem || onDismiss) && (
+                    <button
+                      type="button"
+                      onClick={handleDismissCurrent}
+                      aria-label="收起当前节点进度条"
+                      className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--tx3)] hover:text-[var(--tx)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer shrink-0 transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 底部智能进度轨道 + 多节点分段滑块指示 */}
+              <div className="space-y-1">
+                <div className="h-1.5 w-full rounded-full bg-[var(--bg)]/90 dark:bg-black/30 overflow-hidden">
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${Math.max(8, current.progressPercent)}%` }}
+                    transition={
+                      powerSavingMode
+                        ? { duration: 0 }
+                        : APPLE_SPRING_GENTLE
+                    }
+                    className={`h-full rounded-full ${progressFillClass}`}
+                  />
+                </div>
+
+                {(hasMultiple || current.stepProgressText) && (
+                  <div className="flex items-center justify-between gap-2 text-[9.5px] font-semibold text-[var(--tx3)] leading-none">
+                    <span className="truncate tabular-nums">
+                      {current.stepProgressText
+                        ? `${current.destination} · ${current.stepProgressText}`
+                        : current.metaLabel}
+                    </span>
+                    {hasMultiple && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="hidden sm:inline text-[9px]">
+                          左右滑动切换
+                        </span>
+                        <div className="flex items-center gap-1" aria-hidden="true">
+                          {normalizedItems.map((navItem, idx) => (
+                            <span
+                              key={navItem.key}
+                              className={`h-1 rounded-full transition-all duration-200 ${
+                                idx === safeIndex
+                                  ? `w-3.5 ${progressFillClass}`
+                                  : 'w-1 bg-[var(--tx3)]/35'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </AnimatePresence>
+        </motion.div>
+      </div>
     </motion.div>
   );
 };
@@ -3698,6 +4224,26 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
   const [activeCapFilter, setActiveCapFilter] = useState<ButlerAiCapability | 'all'>('all');
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
+  // ====== 麦克风声控与用户语气识别状态 ======
+  const [voiceDockOpen, setVoiceDockOpen] = useState(false);
+  const [voiceRecordingSignal, setVoiceRecordingSignal] = useState(0);
+  const [isVoiceProcessing, setIsVoiceProcessing] = useState(false);
+  const [autoExecuteVoice, setAutoExecuteVoice] = useState(true);
+  const [latestVoiceTelemetry, setLatestVoiceTelemetry] = useState<{
+    tone: ButlerVoiceToneAnalysis;
+    command: ButlerVoiceControlCommand;
+    transcript: string;
+  } | null>(null);
+  const voiceActionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (voiceActionTimerRef.current !== null) {
+        window.clearTimeout(voiceActionTimerRef.current);
+      }
+    };
+  }, []);
+
   // 工单新到达的管家回复（包含异步 Gemini 实时气象与交通研判）打字机追踪 + 就绪/完成粒子庆贺追踪
   const knownTicketMsgIdsRef = useRef<Set<string> | null>(null);
   if (knownTicketMsgIdsRef.current === null) {
@@ -3770,7 +4316,6 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
         (b) => b.variant === 'completed'
       );
       triggerHeaderButlerReaction(hasCompleted ? 'surprise' : 'supercharge', {
-        openGlassesPrompt: false,
         playAudio: false,
         durationMs: 4200,
         decisionCueLabel: hasCompleted ? '🎉 服务圆满完成' : '⚡ 调度已就绪',
@@ -3885,29 +4430,52 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
     }
   };
 
-  const [aiMessages, setAiMessages] = useState<ButlerAiChatMessage[]>(() => {
+  const personaProfile = useMemo(
+    () => resolvePersonaEmotionProfile(vacationPersona),
+    [vacationPersona]
+  );
+
+  const buildWelcomeChatMessage = (
+    profile: PersonaEmotionProfile
+  ): ButlerAiChatMessage => {
     const contextSummaryLine = selectedOrder
       ? `\n> 当前关联行程：**${selectedOrder.destination}**（预订号 \`${selectedOrder.id}\` · 通行码 \`${selectedOrder.qrPassCode || 'YQ-PASS'}\`），轻触高亮地名或代码即可直达详情或凭证页。`
       : '';
-    return [
-      {
-        id: 'welcome',
-        sender: 'butler',
-        text: `您好！我是您的专属智能管家【**${butler.name}**】。${contextSummaryLine}\n我已全面接入云栖度假平台，具备「**推荐 · 查询 · 处理 · 建议**」四大 AI 能力：\n• **推荐**：定制当季避世度假、特色美食与小众秘境；\n• **查询**：实时核验订单进度、全包通行码、积分与卡券资产；\n• **处理**：一键核销体验、出示通行码、开票或极速派单；\n• **建议**：结合在地天气、客流及同伴偏好提供出行锦囊。`,
-        createdAt: new Date().toISOString(),
-        capability: 'advice',
-        capabilityLabel: '智能管家',
-        emotion: 'warm',
-        emotionLabel: '温情迎候',
-        suggestedQuestions: [
-          '出示我的核销通行码',
-          '查剩余未核销项目',
-          '推荐当季避世套餐',
-          '今日目的地天气与穿衣',
-        ],
-      },
-    ];
-  });
+    const personaLine = vacationPersona
+      ? `\n> 🎭 ${profile.buildWelcomeToneLine(vacationPersona)}`
+      : '';
+    return {
+      id: 'welcome',
+      sender: 'butler',
+      text: isStaticDemo
+        ? `您好！我是您的度假规划助手【**${butler.name}**】。${contextSummaryLine}${personaLine}\n\n这是静态演示：我可以基于页面样例与保存在本机的偏好提供规划和比较建议；订单、价格/余量、天气、核销、商家联系及提醒未接入实时服务。对话记录仅保存在本机，不会向商家发送请求或同步云端。`
+        : `您好！我是您的专属智能管家【**${butler.name}**】。${contextSummaryLine}${personaLine}\n我已全面接入云栖度假平台，具备「**推荐 · 查询 · 处理 · 建议**」四大 AI 能力：\n• **推荐**：定制当季避世度假、特色美食与小众秘境；\n• **查询**：实时核验订单进度、全包通行码、积分与卡券资产；\n• **处理**：一键核销体验、出示通行码、开票或极速派单；\n• **建议**：结合在地天气、客流及同伴偏好提供出行锦囊。`,
+      createdAt: new Date().toISOString(),
+      capability: 'advice',
+      capabilityLabel: vacationPersona ? profile.toneBadge : '智能管家',
+      emotion: vacationPersona ? profile.welcomeEmotion : 'warm',
+      emotionLabel: vacationPersona ? profile.welcomeEmotionLabel : '温情迎候',
+      suggestedQuestions: vacationPersona
+        ? profile.welcomeQuickPrompts
+        : [
+            '出示我的核销通行码',
+            '查剩余未核销项目',
+            '推荐当季避世套餐',
+            '今日目的地天气与穿衣',
+          ],
+    };
+  };
+
+  const [aiMessages, setAiMessages] = useState<ButlerAiChatMessage[]>(() => [
+    buildWelcomeChatMessage(resolvePersonaEmotionProfile(vacationPersona)),
+  ]);
+
+  useEffect(() => {
+    setAiMessages((prev) => {
+      if (prev.length !== 1 || prev[0].id !== 'welcome') return prev;
+      return [buildWelcomeChatMessage(personaProfile)];
+    });
+  }, [butler.id, selectedOrder?.id, vacationPersona, personaProfile]);
 
   useEffect(() => {
     setScheduledTime(activeStep ? `${activeStep.day} ${activeStep.time}` : '');
@@ -3945,7 +4513,6 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
   // ====== 智能管家 AR 视界与头像交互动效状态 ======
   const [isArVisionOpen, setIsArVisionOpen] = useState(false);
   const [isAvatarHolding, setIsAvatarHolding] = useState(false);
-  const [avatarHoldingProgress, setAvatarHoldingProgress] = useState(0);
   const [avatarReaction, setAvatarReaction] = useState<{
     kind: ButlerReactionKind;
     nonce: number;
@@ -3953,12 +4520,35 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
     isAutoDecision?: boolean;
   } | null>(null);
   const [showGlassesPrompt, setShowGlassesPrompt] = useState(false);
+  const [headerHaloSettlePulse, setHeaderHaloSettlePulse] = useState<{
+    key: number;
+    color: string;
+    scalePeak: number;
+  } | null>(null);
+
+  const avatarScaleX = useMotionValue(1);
+  const avatarScaleY = useMotionValue(1);
+  const promptBubbleScaleX = useMotionValue(1);
+  const promptBubbleScaleY = useMotionValue(1);
+  const promptBubbleX = useMotionValue(0);
+  const promptBubbleY = useMotionValue(0);
+  const butlerHeaderContainerRef = useRef<HTMLDivElement | null>(null);
+  const promptBubbleRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showGlassesPrompt) {
+      promptBubbleX.set(0);
+      promptBubbleY.set(0);
+    }
+  }, [showGlassesPrompt, promptBubbleX, promptBubbleY]);
 
   const avatarHoldingTimerRef = useRef<number | null>(null);
-  const avatarProgressIntervalRef = useRef<number | null>(null);
   const avatarReactionClearTimerRef = useRef<number | null>(null);
+  const headerHaloClearTimerRef = useRef<number | null>(null);
+  const pendingHeaderMorphHaloRef = useRef(false);
   const avatarPointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const avatarReactionIndexRef = useRef(0);
+  const avatarLongPressCompletedRef = useRef(false);
 
   const triggerHeaderButlerReaction = (
     kind: ButlerReactionKind,
@@ -3974,6 +4564,9 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
     if (options?.playAudio !== false) {
       triggerHapticFeedback(cfg.haptic, !powerSavingMode);
       cfg.playAudio({ muted: powerSavingMode });
+    }
+    if (!powerSavingMode) {
+      triggerSquashImpulse(avatarScaleX, avatarScaleY, 'y', 960);
     }
     setAvatarReaction({
       kind,
@@ -3998,12 +4591,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
       window.clearTimeout(avatarHoldingTimerRef.current);
       avatarHoldingTimerRef.current = null;
     }
-    if (avatarProgressIntervalRef.current !== null) {
-      window.clearInterval(avatarProgressIntervalRef.current);
-      avatarProgressIntervalRef.current = null;
-    }
     setIsAvatarHolding(false);
-    setAvatarHoldingProgress(0);
     avatarPointerStartRef.current = null;
   };
 
@@ -4012,6 +4600,9 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
       clearAvatarTimers();
       if (avatarReactionClearTimerRef.current !== null) {
         window.clearTimeout(avatarReactionClearTimerRef.current);
+      }
+      if (headerHaloClearTimerRef.current !== null) {
+        window.clearTimeout(headerHaloClearTimerRef.current);
       }
     };
   }, []);
@@ -4025,42 +4616,31 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
 
   const handleAvatarPointerDown = (e: React.PointerEvent) => {
     avatarPointerStartRef.current = { x: e.clientX, y: e.clientY };
+    avatarLongPressCompletedRef.current = false;
+    // 长按起始即通过 CSS d: path(...) 平滑收紧为小脾气/愤怒态，蓄满后舒展变形为开心态
     setIsAvatarHolding(true);
-    setAvatarHoldingProgress(0);
-
-    const holdStartTime = Date.now();
-    const HOLD_DURATION = 380;
-
-    avatarProgressIntervalRef.current = window.setInterval(() => {
-      const elapsed = Date.now() - holdStartTime;
-      const progress = Math.min(1, elapsed / HOLD_DURATION);
-      setAvatarHoldingProgress(progress);
-    }, 25);
+    triggerHapticFeedback('tap', !powerSavingMode);
+    const HOLD_DURATION = 400;
 
     avatarHoldingTimerRef.current = window.setTimeout(() => {
-      if (avatarProgressIntervalRef.current !== null) {
-        window.clearInterval(avatarProgressIntervalRef.current);
-        avatarProgressIntervalRef.current = null;
-      }
-      setAvatarHoldingProgress(1);
+      setIsAvatarHolding(false);
+      avatarHoldingTimerRef.current = null;
+      avatarLongPressCompletedRef.current = true;
 
-      const reactionKinds: ButlerReactionKind[] = [
-        'pouty',
-        'singing',
-        'surprise',
-        'playful',
-        'dizzy',
-        'tickle',
-        'supercharge',
-      ];
-      // 一次长按仅触发一个专属盲盒表情，不再在单次长按内匆促二度切换
-      const kind = reactionKinds[avatarReactionIndexRef.current % reactionKinds.length];
       avatarReactionIndexRef.current += 1;
+      const kind = pickWeightedButlerReaction(
+        vacationPersona,
+        avatarReaction?.kind ?? null,
+        avatarReactionIndexRef.current * 17 + Date.now()
+      );
+      const semanticSpec = BUTLER_SEMANTIC_FEEDBACK[kind];
+      pendingHeaderMorphHaloRef.current = true;
 
       triggerHeaderButlerReaction(kind, {
         openGlassesPrompt: true,
         playAudio: true,
         durationMs: 5500,
+        decisionCueLabel: semanticSpec.cueBadge,
       });
     }, HOLD_DURATION);
   };
@@ -4075,16 +4655,24 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
   };
 
   const handleAvatarPointerUp = () => {
-    // 短按抬起时，切换或呼出 AR 眼镜引导气泡
     if (avatarHoldingTimerRef.current !== null) {
       setShowGlassesPrompt((prev) => !prev);
+      if (!powerSavingMode) {
+        triggerSquashImpulse(avatarScaleX, avatarScaleY, 'y', 560);
+      }
       triggerHapticFeedback('tap', !powerSavingMode);
     }
     clearAvatarTimers();
+    if (avatarLongPressCompletedRef.current) {
+      window.setTimeout(() => {
+        avatarLongPressCompletedRef.current = false;
+      }, 0);
+    }
   };
 
   const handleAvatarPointerCancel = () => {
     clearAvatarTimers();
+    avatarLongPressCompletedRef.current = false;
   };
 
   const activeReactionConfig = useMemo(() => {
@@ -4120,11 +4708,39 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
     setAiInputText('');
     setIsAiThinking(true);
 
+    let rememberedTravelContext = '';
+    try {
+      const rawContext = window.localStorage.getItem('yunqi_recent_travel_context_v1');
+      if (rawContext) {
+        const saved = JSON.parse(rawContext) as {
+          destination?: string;
+          preferredDate?: string;
+          adults?: number;
+          childAges?: number[];
+          maxBudget?: number | null;
+          theme?: string;
+          scene?: string;
+        };
+        const summary = [
+          saved.destination ? `目的地 ${saved.destination}` : '',
+          saved.preferredDate ? `日期 ${saved.preferredDate}` : '',
+          saved.adults ? `${saved.adults} 位成人` : '',
+          saved.childAges?.length ? `儿童年龄 ${saved.childAges.join('、')} 岁` : '',
+          saved.maxBudget ? `预算不高于 ¥${saved.maxBudget}` : '',
+          saved.theme && saved.theme !== 'all' ? `主题 ${saved.theme}` : '',
+          saved.scene && saved.scene !== 'all' ? `同行场景 ${saved.scene}` : '',
+        ].filter(Boolean).join('；');
+        if (summary) rememberedTravelContext = `\n\n最近一次搜索条件（本机记忆，仅在相关时沿用；库存和价格仍需重新核验）：${summary}`;
+      }
+    } catch {
+      rememberedTravelContext = '';
+    }
+
     const intent = activeCapFilter === 'all' ? undefined : activeCapFilter;
 
     try {
       const response = await fetchButlerAiAssistant(
-        textToSend,
+        `${textToSend}${rememberedTravelContext}`,
         [...aiMessages, userMsg],
         {
           activeOrder: selectedOrder,
@@ -4153,6 +4769,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
         text: response.reply,
         actionCard: response.actionCard,
         recommendations: response.recommendations,
+        vacationPersona,
       });
 
       const botMsg: ButlerAiChatMessage = {
@@ -4177,7 +4794,6 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
 
       if (analyzedEmotion.isKeyDecisionMoment) {
         triggerHeaderButlerReaction(analyzedEmotion.reactionId, {
-          openGlassesPrompt: false,
           playAudio:
             analyzedEmotion.reactionId === 'surprise' ||
             analyzedEmotion.reactionId === 'playful',
@@ -4275,6 +4891,310 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
     }
   };
 
+  // 执行 AI 解析后的语音直接控制指令
+  const executeButlerVoiceCommand = (
+    cmd: ButlerVoiceControlCommand,
+    transcriptText: string,
+    msgIdToMark?: string
+  ): ButlerVoiceControlCommand => {
+    if (!autoExecuteVoice || cmd.commandType === 'chat_only') {
+      return { ...cmd, autoExecuted: false };
+    }
+
+    let executed = false;
+
+    switch (cmd.commandType) {
+      case 'switch_tab': {
+        if (cmd.targetTab) {
+          setActiveTab(cmd.targetTab);
+          executed = true;
+          onNotify(`声控已切换至「${cmd.targetTab === 'tickets' ? '工单' : cmd.targetTab === 'dispatch' ? '快捷派单' : '智能对话'}」`);
+        }
+        break;
+      }
+      case 'filter_capability': {
+        setActiveTab('ai');
+        if (cmd.capabilityFilter) {
+          setActiveCapFilter(cmd.capabilityFilter);
+          executed = true;
+        }
+        break;
+      }
+      case 'open_ar_vision': {
+        setActiveTab('ai');
+        if (voiceActionTimerRef.current !== null) {
+          window.clearTimeout(voiceActionTimerRef.current);
+        }
+        voiceActionTimerRef.current = window.setTimeout(() => {
+          handleOpenArVision();
+        }, 650);
+        executed = true;
+        break;
+      }
+      case 'verify_step': {
+        const targetOrder =
+          bookings.find((b) => b.id === cmd.orderId) ?? selectedOrder;
+        const targetStep =
+          targetOrder?.steps.find((s) => s.id === cmd.stepId) ??
+          targetOrder?.steps.find((s) => !s.verified);
+        if (targetOrder && targetStep && onToggleStepVerified) {
+          onToggleStepVerified(targetOrder.id, targetStep.id);
+          onNotify(`声控已核销：「${targetStep.title}」`);
+          executed = true;
+          if (msgIdToMark) {
+            const burstKey = Date.now();
+            setCelebratingAiMsgs((prev) => ({
+              ...prev,
+              [msgIdToMark]: { variant: 'completed', key: burstKey },
+            }));
+            window.setTimeout(() => {
+              setCelebratingAiMsgs((prev) => {
+                if (prev[msgIdToMark]?.key !== burstKey) return prev;
+                const next = { ...prev };
+                delete next[msgIdToMark];
+                return next;
+              });
+            }, 1750);
+          }
+        }
+        break;
+      }
+      case 'dispatch_service': {
+        const cat = (cmd.serviceCategory as ButlerServiceCategory) || 'consult';
+        const created = onDispatchRequest({
+          order: selectedOrder,
+          pkg: contextPkg,
+          stepId: activeStep?.id,
+          category: cat,
+          title: cmd.serviceTitle || '语音专属管家调度',
+          note: cmd.serviceNote || transcriptText,
+          scheduledTime: cmd.scheduledTime || undefined,
+        });
+        setActiveTicketId(created.id);
+        onNotify(`声控已直接派单：${created.title}`);
+        executed = true;
+        break;
+      }
+      case 'reply_ticket': {
+        const targetReq =
+          butlerRequests.find((r) => r.id === activeTicketId) ??
+          butlerRequests.find(
+            (r) => r.status !== 'completed' && r.status !== 'cancelled'
+          ) ??
+          butlerRequests[0];
+        const replyBody = (cmd.ticketReplyText || transcriptText).trim();
+        if (targetReq && replyBody) {
+          onReplyRequest(targetReq.id, replyBody);
+          setActiveTicketId(targetReq.id);
+          onNotify(`声控已向工单「${targetReq.title}」补充留言`);
+          executed = true;
+        }
+        break;
+      }
+      case 'open_qr': {
+        const ord =
+          bookings.find((b) => b.id === cmd.orderId) ?? selectedOrder;
+        if (ord && onOpenQrModal) {
+          if (voiceActionTimerRef.current !== null) {
+            window.clearTimeout(voiceActionTimerRef.current);
+          }
+          voiceActionTimerRef.current = window.setTimeout(() => {
+            onClose();
+            onOpenQrModal(ord);
+          }, 950);
+          onNotify('声控识别成功，即将为您打开统一核销码');
+          executed = true;
+        }
+        break;
+      }
+      case 'open_invoice': {
+        if (onOpenInvoiceModal) {
+          if (voiceActionTimerRef.current !== null) {
+            window.clearTimeout(voiceActionTimerRef.current);
+          }
+          voiceActionTimerRef.current = window.setTimeout(() => {
+            onOpenInvoiceModal(cmd.orderId ?? selectedOrder?.id);
+          }, 750);
+          executed = true;
+        }
+        break;
+      }
+      case 'view_order': {
+        const ordId = cmd.orderId ?? selectedOrder?.id;
+        if (ordId && onGoToItinerary) {
+          if (voiceActionTimerRef.current !== null) {
+            window.clearTimeout(voiceActionTimerRef.current);
+          }
+          voiceActionTimerRef.current = window.setTimeout(() => {
+            onClose();
+            onGoToItinerary(ordId);
+          }, 950);
+          executed = true;
+        }
+        break;
+      }
+      case 'view_package': {
+        const pkg =
+          packages.find((p) => p.id === cmd.packageId) ?? packages[0];
+        if (pkg && onSelectPackage) {
+          if (voiceActionTimerRef.current !== null) {
+            window.clearTimeout(voiceActionTimerRef.current);
+          }
+          voiceActionTimerRef.current = window.setTimeout(() => {
+            onClose();
+            onSelectPackage(pkg);
+          }, 950);
+          executed = true;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+
+    return { ...cmd, autoExecuted: executed };
+  };
+
+  // 处理麦克风语音音频与 AI 语气识别提交
+  const handleSubmitVoicePayload = async (payload: CapturedVoicePayload) => {
+    if (isVoiceProcessing || isAiThinking) return;
+    setIsVoiceProcessing(true);
+    setIsAiThinking(true);
+
+    try {
+      const response = await submitButlerVoiceCommand({
+        audioBase64: payload.audioBase64,
+        mimeType: payload.mimeType,
+        transcript: payload.transcript,
+        prosody: payload.prosody,
+        activeTab,
+        activeTicketId,
+        activeTickets: butlerRequests.slice(0, 6).map((r) => ({
+          id: r.id,
+          title: r.title,
+          category: r.category,
+          status: r.status,
+          destination: r.destination,
+        })),
+        history: aiMessages,
+        context: {
+          activeOrder: selectedOrder,
+          allOrders: bookings,
+          travelers,
+          coupons,
+          pointsBalance,
+          vacationPersona,
+          browsingHistory,
+          catalogPackages: packages,
+          weather: {
+            condition: '晴好温润',
+            tempMin: 14,
+            tempMax: 22,
+            regionLabel: selectedOrder?.destination || '度假区',
+          },
+        },
+      });
+
+      const userMsgId = `usr-voice-${Date.now()}`;
+      const botMsgId = `bot-voice-${Date.now() + 1}`;
+      const executedCmd = executeButlerVoiceCommand(
+        response.controlCommand,
+        response.transcript,
+        botMsgId
+      );
+
+      const userMsg: ButlerAiChatMessage = {
+        id: userMsgId,
+        sender: 'user',
+        text: response.transcript,
+        createdAt: new Date().toISOString(),
+        isVoiceInput: true,
+        voiceDurationMs: payload.prosody.durationMs,
+        voiceTone: response.toneAnalysis,
+      };
+
+      const analyzedEmotion = analyzeButlerHighOrderEmotion({
+        emotion: response.emotion,
+        emotionLabel: response.emotionLabel,
+        capability: response.capability,
+        userPromptText: response.transcript,
+        text: response.reply,
+        actionCard: response.actionCard,
+        recommendations: response.recommendations,
+        vacationPersona,
+      });
+
+      const botMsg: ButlerAiChatMessage = {
+        id: botMsgId,
+        sender: 'butler',
+        text: response.reply,
+        createdAt: new Date().toISOString(),
+        capability: response.capability,
+        capabilityLabel: response.capabilityLabel,
+        emotion: analyzedEmotion.emotion,
+        emotionLabel: analyzedEmotion.label,
+        actionCard: response.actionCard,
+        actionExecuted: Boolean(
+          executedCmd.autoExecuted &&
+            (executedCmd.commandType === 'verify_step' ||
+              executedCmd.commandType === 'dispatch_service')
+        ),
+        recommendations: response.recommendations,
+        suggestedQuestions: response.suggestedQuestions,
+        voiceCommand: executedCmd,
+      };
+
+      setTypingMsgId(powerSavingMode ? null : botMsg.id);
+      setAiMessages((prev) => [...prev, userMsg, botMsg]);
+      setLatestVoiceTelemetry({
+        tone: response.toneAnalysis,
+        command: executedCmd,
+        transcript: response.transcript,
+      });
+
+      const toneKind = response.toneAnalysis.tone;
+      const reactionByTone: ButlerReactionKind =
+        toneKind === 'urgent' || toneKind === 'anxious' || toneKind === 'dissatisfied'
+          ? 'supercharge'
+          : toneKind === 'playful'
+          ? 'playful'
+          : toneKind === 'excited'
+          ? 'surprise'
+          : toneKind === 'happy'
+          ? personaProfile.preferredHappyMorphTarget
+          : personaProfile.defaultHeaderReaction;
+
+      triggerHeaderButlerReaction(reactionByTone, {
+        playAudio: false,
+        durationMs: 4400,
+        decisionCueLabel: `感知语气：${response.toneAnalysis.toneLabel}`,
+        isAutoDecision: true,
+      });
+      triggerHapticFeedback('save', !powerSavingMode);
+    } finally {
+      setIsVoiceProcessing(false);
+      setIsAiThinking(false);
+    }
+  };
+
+  const handleQuickVoiceExample = (promptText: string) => {
+    void handleSubmitVoicePayload({
+      transcript: promptText,
+      prosody: {
+        durationMs: 2100,
+        rmsAvg: 0.24,
+        rmsPeak: 0.48,
+        activeSpeechRatio: 0.74,
+        speakingRateHint: '快捷声控指令示例',
+      },
+    }).catch((err) => {
+      onNotify(
+        err instanceof Error ? err.message : '语音指令处理失败',
+        'warning'
+      );
+    });
+  };
+
   // 如果传入 initialAiPrompt，则自动触发
   useEffect(() => {
     if (initialAiPrompt && initialTab === 'ai') {
@@ -4308,7 +5228,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
     return () => window.clearTimeout(timer);
   }, [activeTab, activeTicketId, powerSavingMode]);
 
-  // 原型模式仅命中本机天气缓存；未命中时由行前卡使用季候参考。
+  // 后台轻量化拉取在途订单实时气象（已缓存则跳过）
   useEffect(() => {
     if (powerSavingMode) return;
     const destinations = Array.from(
@@ -4335,38 +5255,36 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
     };
   }, [activeBookings, powerSavingMode]);
 
-  const modalPreviewItem = useMemo(() => {
+  const modalPreviewItems = useMemo(() => {
     const candidates = resolveButlerStatusPreviewCandidates(
       bookings,
       butlerRequests
     );
-    return (
-      candidates.find((cand) => {
-        if (dismissedPreviewKeys.includes(cand.key)) return false;
-        if (
-          cand.targetTab === 'tickets' &&
-          activeTab === 'tickets' &&
-          cand.ticketId &&
-          activeTicketId === cand.ticketId
-        ) {
-          return false;
-        }
-        if (
-          cand.kind === 'weather_alert' &&
-          cand.targetTab === 'ai' &&
-          activeTab === 'ai' &&
-          aiMessages.some(
-            (m) =>
-              m.id !== 'welcome' &&
-              m.text.includes(cand.destination) &&
-              /(气象|预警|替代|调整)/.test(m.text)
-          )
-        ) {
-          return false;
-        }
-        return true;
-      }) ?? null
-    );
+    return candidates.filter((cand) => {
+      if (dismissedPreviewKeys.includes(cand.key)) return false;
+      if (
+        cand.targetTab === 'tickets' &&
+        activeTab === 'tickets' &&
+        cand.ticketId &&
+        activeTicketId === cand.ticketId
+      ) {
+        return false;
+      }
+      if (
+        cand.kind === 'weather_alert' &&
+        cand.targetTab === 'ai' &&
+        activeTab === 'ai' &&
+        aiMessages.some(
+          (m) =>
+            m.id !== 'welcome' &&
+            m.text.includes(cand.destination) &&
+            /(气象|预警|替代|调整)/.test(m.text)
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
   }, [
     bookings,
     butlerRequests,
@@ -4458,13 +5376,14 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
     >
       {/* 管家名片头 */}
       <div
+        ref={butlerHeaderContainerRef}
         data-theme={butler.theme}
-        className="px-5 py-4 bg-[var(--card)] border-b border-[var(--line)] space-y-4 shrink-0"
+        className="relative z-30 px-5 pt-5 pb-4 bg-[var(--card)] border-b border-[var(--line)] space-y-4 shrink-0"
       >
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3.5 min-w-0 relative">
             {/* 智能管家头像区：荧光呼吸光圈 + 长按表情彩蛋 + 科技感 AR 目镜 */}
-            <div className="relative group/avatar shrink-0">
+            <div className="relative group/avatar shrink-0 z-40">
               {/* 缓慢呼吸式的荧光光圈 (当有待办任务时，如工单待办或未核销行程节点) */}
               {hasPendingTasks && (
                 <>
@@ -4508,166 +5427,388 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                   {/* 待办任务角标 */}
                   <span
                     title={`当前有 ${pendingTotalTasksCount} 项待处理管家任务与待核销行程`}
-                    className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-gradient-to-r from-teal-500 to-cyan-500 text-white font-black text-[9px] flex items-center justify-center border-2 border-[var(--card)] shadow-[0_0_8px_rgba(45,212,191,0.85)] z-20 tabular-nums animate-pulse"
+                    className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-gradient-to-r from-teal-500 to-cyan-500 text-white font-black text-[9px] flex items-center justify-center border-2 border-[var(--card)] shadow-[0_0_8px_rgba(45,212,191,0.85)] z-20 tabular-nums animate-pulse"
                   >
                     {pendingTotalTasksCount}
                   </span>
                 </>
               )}
 
-              {/* 管家头像本体 (支持长按管家头部，触发小脾气与彩蛋交互) */}
-              <div
+              {/* 语义反馈层：长按变形动画结束时额外触发一次背景光晕缩放反馈 */}
+              {!powerSavingMode && headerHaloSettlePulse && (
+                <motion.span
+                  key={`header-semantic-halo-${headerHaloSettlePulse.key}`}
+                  aria-hidden="true"
+                  initial={{ scale: 0.94, opacity: 0.58 }}
+                  animate={{
+                    scale: [0.94, headerHaloSettlePulse.scalePeak, 1.04],
+                    opacity: [0.58, 0.22, 0],
+                  }}
+                  transition={{ duration: 0.66, ease: APPLE_EASE }}
+                  className="pointer-events-none absolute -inset-2 rounded-[20px] z-0"
+                  style={{
+                    background: `radial-gradient(circle, ${headerHaloSettlePulse.color} 0%, transparent 72%)`,
+                    boxShadow: `0 0 18px ${headerHaloSettlePulse.color}`,
+                  }}
+                />
+              )}
+
+              {/* 管家头像本体（支持长按盲盒表情彩蛋、Bouncy 挤压回弹与眼镜 AR 隐藏热区） */}
+              <motion.div
                 role="button"
                 tabIndex={0}
-                aria-label="智能管家头像：长按触发表情互动，点击目镜进入AR视界"
                 onPointerDown={handleAvatarPointerDown}
                 onPointerMove={handleAvatarPointerMove}
                 onPointerUp={handleAvatarPointerUp}
                 onPointerCancel={handleAvatarPointerCancel}
-                onPointerLeave={handleAvatarPointerCancel}
-                onContextMenu={(e) => e.preventDefault()}
-                className={`relative w-11 h-11 rounded-2xl text-white flex items-center justify-center shrink-0 shadow-xs cursor-pointer select-none transition-transform duration-150 touch-none ${
-                  isAvatarHolding ? 'scale-95' : 'hover:scale-105 active:scale-95'
-                }`}
-                style={{
-                  background: activeReactionConfig
-                    ? activeReactionConfig.bgGradient
-                    : 'linear-gradient(135deg, var(--pri-d) 0%, var(--pri) 100%)',
-                  boxShadow: activeReactionConfig
-                    ? `0 0 16px ${activeReactionConfig.shadowColor}`
-                    : undefined,
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setShowGlassesPrompt((prev) => !prev);
+                  }
                 }}
+                aria-label="专属智能管家头像（长按解锁盲盒表情，轻触或点击眼镜开启 AR 实景）"
+                title="长按解锁盲盒表情 · 点击眼镜直达 AR 视界"
+                className="group touch-none relative z-20 w-11 h-11 rounded-2xl text-white flex items-center justify-center shrink-0 shadow-xs select-none cursor-pointer active:scale-95 transition-transform"
+                style={(() => {
+                  const holdCfg = isAvatarHolding
+                    ? getButlerReactionConfig('pouty')
+                    : null;
+                  const visualCfg = holdCfg ?? activeReactionConfig;
+                  return {
+                    scaleX: avatarScaleX,
+                    scaleY: avatarScaleY,
+                    background: visualCfg
+                      ? visualCfg.bgGradient
+                      : 'linear-gradient(135deg, var(--pri-d) 0%, var(--pri) 100%)',
+                    boxShadow: visualCfg
+                      ? `0 0 16px ${visualCfg.shadowColor}`
+                      : undefined,
+                    transition: powerSavingMode
+                      ? undefined
+                      : 'box-shadow 480ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  };
+                })()}
               >
-                {avatarReaction && activeReactionConfig ? (
-                  <ButlerReactionFaceSvg
-                    reactionId={avatarReaction.kind}
-                    accentColor={activeReactionConfig.accentColor}
-                    powerSavingMode={powerSavingMode}
-                    className={`w-6 h-6 transition-transform ${
-                      isAvatarHolding ? 'scale-90' : ''
-                    }`}
-                    variant="header"
-                  />
-                ) : (
-                  <Bot
-                    className={`w-5 h-5 transition-transform ${
-                      isAvatarHolding ? 'scale-90' : ''
-                    }`}
-                  />
-                )}
-
-                {/* 科技感 AR 智能全息目镜 / 眼镜 (点击直接进入 AR 视角；高阶情绪动画激活时适度半透明以保留表情眼神辨识度) */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenArVision();
-                  }}
-                  aria-label="点击管家眼镜进入AR视角"
-                  title="点击管家眼镜进入 AR 视角"
-                  className={`absolute top-[13px] left-[8px] w-[28px] h-[11px] rounded-[4px] bg-cyan-400/35 hover:bg-cyan-300/50 active:scale-95 border border-cyan-200/90 shadow-[0_0_8px_rgba(34,211,238,0.95)] flex items-center justify-between px-1 cursor-pointer transition-all z-10 group/glasses ${
-                    avatarReaction ? 'opacity-35 hover:opacity-100' : ''
-                  }`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-100 shadow-[0_0_4px_rgba(255,255,255,0.9)] group-hover/glasses:bg-white" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-100 shadow-[0_0_4px_rgba(255,255,255,0.9)] group-hover/glasses:bg-white" />
-                  {/* 微型动态激光扫描线 */}
-                  {!powerSavingMode && (
-                    <motion.span
-                      className="absolute inset-0 bg-gradient-to-r from-transparent via-white/80 to-transparent opacity-75 pointer-events-none rounded-[4px]"
-                      animate={{ x: [-20, 28] }}
-                      transition={{ duration: 1.6, repeat: Infinity, ease: 'linear' }}
-                    />
-                  )}
-                </button>
-
-                {/* 长按充能圆环指示 */}
+                {/* 长按蓄力框（GPU pathLength 驱动，零 setState 轮询） */}
                 {isAvatarHolding && (
-                  <svg className="absolute -inset-1 w-[52px] h-[52px] pointer-events-none -rotate-90">
+                  <svg
+                    viewBox="0 0 48 48"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -inset-1 w-[52px] h-[52px] -rotate-90 z-20"
+                  >
                     <circle
-                      cx="26"
-                      cy="26"
-                      r="23"
-                      stroke="rgba(34,211,238,0.3)"
-                      strokeWidth="2.5"
+                      cx="24"
+                      cy="24"
+                      r="21"
                       fill="none"
+                      stroke="rgba(255,255,255,0.3)"
+                      strokeWidth="2.5"
                     />
-                    <circle
-                      cx="26"
-                      cy="26"
-                      r="23"
-                      stroke="#22d3ee"
-                      strokeWidth="2.5"
+                    <motion.circle
+                      cx="24"
+                      cy="24"
+                      r="21"
                       fill="none"
-                      strokeDasharray={144.5}
-                      strokeDashoffset={144.5 * (1 - avatarHoldingProgress)}
+                      stroke="#fde047"
+                      strokeWidth="2.5"
                       strokeLinecap="round"
+                      initial={{ pathLength: 0 }}
+                      animate={{ pathLength: 1 }}
+                      transition={{ duration: 0.4, ease: 'linear' }}
                     />
                   </svg>
                 )}
 
-                {/* 小脾气动效：害羞红晕与头顶冒烟 */}
-                {avatarReaction?.kind === 'pouty' && (
-                  <>
-                    <span className="absolute top-[23px] left-1.5 w-2 h-1 rounded-full bg-rose-400/90 blur-[0.4px] animate-pulse pointer-events-none" />
-                    <span className="absolute top-[23px] right-1.5 w-2 h-1 rounded-full bg-rose-400/90 blur-[0.4px] animate-pulse pointer-events-none" />
-                    <motion.span
-                      initial={{ opacity: 0, y: 0, scale: 0.6 }}
-                      animate={{ opacity: [0, 1, 0], y: -16, scale: [0.6, 1.2, 1.4] }}
-                      transition={{ duration: 1.2, repeat: Infinity }}
-                      className="absolute -top-3 text-[11px] pointer-events-none"
-                    >
-                      💨
-                    </motion.span>
-                  </>
+                {/* 表情外圈光环与粒子外溢动效（蓄力愤怒态 + 全部 7 种表情均触发并按 nonce 重播） */}
+                {(isAvatarHolding || (avatarReaction && activeReactionConfig)) &&
+                  !powerSavingMode &&
+                  (() => {
+                    const auraKind = isAvatarHolding
+                      ? 'pouty'
+                      : avatarReaction!.kind;
+                    const auraCfg = getButlerReactionConfig(auraKind);
+                    const auraKey = isAvatarHolding
+                      ? 'modal-aura-holding-pouty'
+                      : `modal-aura-${avatarReaction!.kind}-${avatarReaction!.nonce}`;
+                    return (
+                      <motion.span
+                        key={auraKey}
+                        aria-hidden="true"
+                        initial={{ scale: 0.9, opacity: 0.65 }}
+                        animate={{
+                          scale: [0.96, 1.24, 0.98],
+                          opacity: [0.55, 0.16, 0.45],
+                        }}
+                        transition={{
+                          duration: 1.5,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                        className="pointer-events-none absolute -inset-1.5 rounded-2xl z-0"
+                        style={{
+                          border: `2px solid ${auraCfg.accentColor}`,
+                          boxShadow: `0 0 14px ${auraCfg.shadowColor}`,
+                        }}
+                      />
+                    );
+                  })()}
+
+                {(isAvatarHolding || avatarReaction) && (
+                  <ButlerReactionOverlayParticles
+                    key={
+                      isAvatarHolding
+                        ? 'modal-particles-holding-pouty'
+                        : `modal-particles-${avatarReaction!.kind}-${avatarReaction!.nonce}`
+                    }
+                    reactionId={
+                      isAvatarHolding ? 'pouty' : avatarReaction!.kind
+                    }
+                    compact
+                    powerSavingMode={powerSavingMode}
+                  />
                 )}
 
-                {/* 欢乐轻哼音符 */}
-                {avatarReaction?.kind === 'singing' && (
-                  <motion.span
-                    initial={{ opacity: 0, y: 0 }}
-                    animate={{ opacity: [0, 1, 0], y: -14, x: [-2, 3] }}
-                    transition={{ duration: 1.2, repeat: Infinity }}
-                    className="absolute -top-3 text-[11px] pointer-events-none"
-                  >
-                    ♪
-                  </motion.span>
-                )}
-
-                {/* 晕头转向回旋星光 */}
-                {avatarReaction?.kind === 'dizzy' && (
-                  <motion.span
-                    animate={{ rotate: 360 }}
-                    transition={{ duration: 2, repeat: Infinity, ease: 'linear' }}
-                    className="absolute -top-3 text-[11px] pointer-events-none"
-                  >
-                    💫
-                  </motion.span>
-                )}
-
-                {/* 惊喜发现 / 调皮眨眼：SVG 外溢动效粒子 */}
-                {avatarReaction &&
-                  (avatarReaction.kind === 'surprise' ||
-                    avatarReaction.kind === 'playful') && (
-                    <ButlerReactionOverlayParticles
-                      reactionId={avatarReaction.kind}
-                      compact
+                {/* 始终挂载 ButlerReactionFaceSvg 以保持 SVG 路径节点持久，实现长按愤怒→开心 CSS d: path(...) 平滑插值变形 */}
+                {(() => {
+                  const headerReactionId: ButlerReactionKind = isAvatarHolding
+                    ? 'pouty'
+                    : avatarReaction?.kind ?? personaProfile.defaultHeaderReaction;
+                  const headerReactionCfg =
+                    getButlerReactionConfig(headerReactionId);
+                  return (
+                    <ButlerReactionFaceSvg
+                      reactionId={headerReactionId}
+                      accentColor={headerReactionCfg.accentColor}
                       powerSavingMode={powerSavingMode}
+                      morphSpeed={
+                        powerSavingMode
+                          ? 'none'
+                          : isAvatarHolding
+                          ? 'hold'
+                          : 'normal'
+                      }
+                      semanticMorphEnabled
+                      onMorphComplete={(_completedKind, semantic) => {
+                        if (powerSavingMode || isAvatarHolding) return;
+                        if (!pendingHeaderMorphHaloRef.current) return;
+                        pendingHeaderMorphHaloRef.current = false;
+                        const pulseKey = Date.now();
+                        setHeaderHaloSettlePulse({
+                          key: pulseKey,
+                          color: semantic.haloColor,
+                          scalePeak: semantic.haloScalePeak,
+                        });
+                        if (headerHaloClearTimerRef.current !== null) {
+                          window.clearTimeout(headerHaloClearTimerRef.current);
+                        }
+                        headerHaloClearTimerRef.current = window.setTimeout(() => {
+                          setHeaderHaloSettlePulse((prev) =>
+                            prev?.key === pulseKey ? null : prev
+                          );
+                          headerHaloClearTimerRef.current = null;
+                        }, 700);
+                      }}
+                      className="w-6 h-6 relative z-10"
+                      variant="header"
                     />
-                  )}
+                  );
+                })()}
+
+                {/* 隐藏热区：管家眉眼 AR 护目镜（以 24px SVG 眉眼中心相对头像中轴定位，不阻断中央长按蓄力动效，轻触直达 AR 空间实景） */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (avatarLongPressCompletedRef.current) {
+                      avatarLongPressCompletedRef.current = false;
+                      return;
+                    }
+                    handleOpenArVision();
+                  }}
+                  aria-label="点击管家 AR 护目镜开启全景导览"
+                  title="短按眼镜直达 AR 空间视界 · 长按触发盲盒表情"
+                  className={`touch-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[calc(50%+1px)] w-[22px] h-[11px] rounded-full flex items-center justify-center transition-all cursor-pointer z-30 ${
+                    showGlassesPrompt || avatarReaction
+                      ? 'bg-cyan-300/35 text-amber-200 ring-1 ring-cyan-200/75 opacity-100 scale-105'
+                      : 'opacity-0 group-hover:opacity-95 focus:opacity-100 bg-black/25 text-cyan-200'
+                  }`}
+                >
+                  <Glasses className="w-3 h-3" />
+                </button>
 
                 {/* 底部在线状态绿点 */}
                 <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-[var(--card)] flex items-center justify-center">
                   <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                 </span>
-              </div>
+              </motion.div>
+
+              {/* 头像彩蛋 / AR 目镜唤醒提示浮层（直接锚定在 44px 头像框下沿 4px 处，避免标题换行拉伸导致间距偏移） */}
+              <AnimatePresence>
+                {showGlassesPrompt && (
+                  <motion.div
+                    ref={promptBubbleRef}
+                    key="avatar-glasses-prompt"
+                    drag={!powerSavingMode}
+                    dragElastic={0.34}
+                    dragTransition={{ bounceStiffness: 430, bounceDamping: 14 }}
+                    onDragEnd={(_, info) => {
+                      if (powerSavingMode) return;
+                      const speed = Math.hypot(info.velocity.x, info.velocity.y);
+                      if (speed > 120) {
+                        const axis =
+                          Math.abs(info.velocity.x) >= Math.abs(info.velocity.y)
+                            ? 'x'
+                            : 'y';
+                        triggerSquashImpulse(
+                          promptBubbleScaleX,
+                          promptBubbleScaleY,
+                          axis,
+                          Math.max(420, speed)
+                        );
+                        triggerHapticFeedback('tap', !powerSavingMode);
+                      }
+
+                      const bubbleEl = promptBubbleRef.current;
+                      const parentEl =
+                        butlerHeaderContainerRef.current ??
+                        bubbleEl?.closest('[role="dialog"]');
+                      if (!bubbleEl || !parentEl) return;
+
+                      const vw =
+                        typeof window !== 'undefined' ? window.innerWidth : 390;
+                      const vh =
+                        typeof window !== 'undefined' ? window.innerHeight : 760;
+                      const parentRect = parentEl.getBoundingClientRect();
+                      const bubbleRect = bubbleEl.getBoundingClientRect();
+
+                      const minLeft = Math.max(8, parentRect.left + 8);
+                      const maxRight = Math.min(vw - 8, parentRect.right - 8);
+                      const parentMidX = (minLeft + maxRight) / 2;
+
+                      let deltaX = 0;
+                      if (bubbleRect.left < minLeft) {
+                        deltaX = minLeft - bubbleRect.left;
+                      } else if (bubbleRect.right > maxRight) {
+                        deltaX = maxRight - bubbleRect.right;
+                      } else if (Math.abs(info.velocity.x) > 320) {
+                        const lockLeft =
+                          info.velocity.x < 0 ||
+                          bubbleRect.left + bubbleRect.width / 2 < parentMidX;
+                        deltaX = lockLeft
+                          ? minLeft - bubbleRect.left
+                          : maxRight - bubbleRect.right;
+                      }
+
+                      const minTop = Math.max(8, parentRect.top + 8);
+                      const maxBottom = Math.min(vh - 16, vh - 16);
+                      let deltaY = 0;
+                      if (bubbleRect.top < minTop) {
+                        deltaY = minTop - bubbleRect.top;
+                      } else if (bubbleRect.bottom > maxBottom) {
+                        deltaY = maxBottom - bubbleRect.bottom;
+                      }
+
+                      if (deltaX !== 0 || deltaY !== 0) {
+                        animate(
+                          promptBubbleX,
+                          promptBubbleX.get() + deltaX,
+                          APPLE_SPRING_BOUNCY
+                        );
+                        animate(
+                          promptBubbleY,
+                          promptBubbleY.get() + deltaY,
+                          APPLE_SPRING_BOUNCY
+                        );
+                      }
+                    }}
+                    style={{
+                      x: promptBubbleX,
+                      y: promptBubbleY,
+                      scaleX: promptBubbleScaleX,
+                      scaleY: promptBubbleScaleY,
+                    }}
+                    initial={
+                      powerSavingMode
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: 6, scale: 0.88 }
+                    }
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={
+                      powerSavingMode
+                        ? { opacity: 0, transition: { duration: 0.1 } }
+                        : { opacity: 0, y: 3, scale: 0.92, transition: { duration: 0.14 } }
+                    }
+                    transition={
+                      powerSavingMode ? { duration: 0.12 } : APPLE_SPRING_BOUNCY
+                    }
+                    className={`touch-none overflow-hidden absolute top-[calc(100%+4px)] left-0 z-50 w-[228px] rounded-2xl rounded-tl-sm border border-white/45 dark:border-white/15 shadow-xl p-2.5 space-y-1.5 text-left cursor-grab active:cursor-grabbing ${
+                      powerSavingMode
+                        ? 'bg-[var(--card)]/94'
+                        : 'bg-[var(--card)]/80 dark:bg-[#16171a]/84 backdrop-blur-xl'
+                    }`}
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--card)]/65 via-[var(--card)]/20 to-transparent z-0"
+                    />
+                    <div className="relative z-10 flex items-start justify-between gap-1.5">
+                      <span
+                        className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold border ${
+                          activeReactionConfig
+                            ? activeReactionConfig.badgeClass
+                            : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-400/40'
+                        }`}
+                      >
+                        {activeReactionConfig
+                          ? activeReactionConfig.badge
+                          : vacationPersona
+                          ? `🎭 ${personaProfile.toneBadge}`
+                          : '🕶️ 全息目镜待命中'}
+                      </span>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => setShowGlassesPrompt(false)}
+                        aria-label="关闭彩蛋提示"
+                        className="w-5 h-5 rounded-full text-[var(--tx3)] hover:text-[var(--tx)] flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <div className="relative z-10 space-y-1">
+                      <div className="text-[11.5px] font-extrabold text-[var(--tx)] leading-snug">
+                        {activeReactionConfig
+                          ? activeReactionConfig.modalSpeechText
+                          : '轻触我的眼镜，带你透视度假全景！'}
+                      </div>
+                      <p className="text-[10px] text-[var(--tx2)] leading-snug">
+                        {activeReactionConfig
+                          ? activeReactionConfig.modalSubText
+                          : vacationPersona
+                          ? `已适配「${vacationPersona.personaName}」人格频率，继续长按可按性格权重解锁专属盲盒表情~`
+                          : '继续长按头像还可解锁 7 种随机盲盒情绪与专属音效~'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={handleOpenArVision}
+                      className="relative z-10 w-full min-h-[32px] mt-0.5 px-2.5 py-1 rounded-xl bg-gradient-to-r from-[var(--pri-d)] to-cyan-600 text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <Glasses className="w-3.5 h-3.5 shrink-0" />
+                      <span>戴上 AR 目镜看实景</span>
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 relative z-20">
               <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <h2 className="text-[18px] font-bold tracking-tight text-[var(--tx)] truncate">
                   智能管家 · {butler.name}
                 </h2>
-                {avatarReaction && activeReactionConfig && (
+                {avatarReaction && activeReactionConfig ? (
                   <motion.span
                     key={avatarReaction.nonce}
                     initial={powerSavingMode ? false : { opacity: 0, scale: 0.88 }}
@@ -4676,67 +5817,56 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                   >
                     {avatarReaction.decisionCueLabel || activeReactionConfig.badge}
                   </motion.span>
-                )}
+                ) : vacationPersona ? (
+                  <span
+                    title={`当前已根据您的度假人格「${vacationPersona.personaName}」自适应管家语气与表情权重`}
+                    className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold shrink-0 border ${
+                      EMOTION_THEME_META[personaProfile.welcomeEmotion].chipClass
+                    }`}
+                  >
+                    {personaProfile.toneBadge} · {vacationPersona.personaTag}
+                  </span>
+                ) : null}
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭专属管家服务台"
-            className="w-9 h-9 rounded-full bg-[var(--bg)] border border-[var(--line)] flex items-center justify-center text-[var(--tx2)] cursor-pointer shrink-0 hover:text-[var(--tx)] transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* 长按管家头部与眼镜互动卡片 (包含点击管家眼镜进入 AR 视角) */}
-        <AnimatePresence>
-          {showGlassesPrompt && (
-            <motion.div
-              initial={{ opacity: 0, y: -6, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.96 }}
-              transition={APPLE_SPRING_SNAPPY}
-              className="p-4 rounded-2xl bg-gradient-to-br from-[var(--card)] to-[var(--bg)] border border-cyan-400/40 shadow-xl space-y-3 relative"
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenArVision}
+              aria-label="进入 AR 空间实景导览"
+              className="min-h-[36px] px-2.5 py-1 rounded-full border border-[var(--line)] bg-[var(--bg)] text-[11px] font-extrabold text-[var(--pri-d)] dark:text-[var(--pri)] hover:border-[var(--pri)]/50 inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border shrink-0 ${
-                      activeReactionConfig?.badgeClass ||
-                      'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-400/30'
-                    }`}
-                  >
-                    {activeReactionConfig?.badge || '👓 AR 空间目镜'}
-                  </span>
-                  <h3 className="text-[14px] font-bold text-[var(--tx)] truncate">
-                    {activeReactionConfig?.modalSpeechText || 'AR 空间视界'}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowGlassesPrompt(false)}
-                  className="w-5 h-5 rounded-full bg-[var(--bg)] text-[var(--tx3)] hover:text-[var(--tx)] flex items-center justify-center cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {/* 核心操作按钮：进入 AR 视角 */}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleOpenArVision}
-                  className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-teal-500 to-cyan-500 hover:from-teal-400 hover:to-cyan-400 text-white font-black text-[11px] flex items-center justify-center gap-1.5 cursor-pointer shadow-[0_0_12px_rgba(45,212,191,0.4)] active:scale-95 transition-all"
-                >
-                  <Eye className="w-4 h-4" />
-                  <span>开启 AR 视角</span>
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              <span>AR 实景</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHapticFeedback('tap', !powerSavingMode);
+                setVoiceDockOpen((prev) => !prev);
+              }}
+              aria-pressed={voiceDockOpen}
+              aria-label="打开麦克风声控与语气识别"
+              className={`min-h-[36px] px-2.5 py-1 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap ${
+                voiceDockOpen || isVoiceProcessing
+                  ? 'bg-[var(--acc)] text-white border-[var(--acc)] shadow-xs'
+                  : 'bg-[var(--bg)] border-[var(--line)] text-[var(--tx2)] hover:text-[var(--tx)]'
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5 shrink-0" />
+              <span>声控</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭专属管家服务台"
+              className="w-9 h-9 rounded-full bg-[var(--bg)] border border-[var(--line)] flex items-center justify-center text-[var(--tx2)] cursor-pointer shrink-0 hover:text-[var(--tx)] transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
 
         {/* 关联行程选择器 */}
         {(bookings.length > 0 || contextPkg) && (
@@ -4856,28 +5986,23 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
 
       {/* 主内容区 */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* 弹窗内屏幕边缘状态预览气泡（未查看的待处理服务 / 紧急气象研判，轻触直达对应对话流） */}
-        <AnimatePresence>
-          {modalPreviewItem && (
-            <ButlerStatusPreviewBubble
-              key={`modal-edge-${modalPreviewItem.key}`}
-              item={modalPreviewItem}
-              powerSavingMode={powerSavingMode}
-              placement="modal-edge"
-              onJump={handleJumpFromPreview}
-              onDismiss={() =>
-                setDismissedPreviewKeys((prev) =>
-                  prev.includes(modalPreviewItem.key)
-                    ? prev
-                    : [...prev, modalPreviewItem.key]
-                )
-              }
-              className={`pointer-events-auto absolute right-2.5 z-30 ${
-                activeTab === 'ai' ? 'bottom-[74px]' : 'bottom-3.5'
-              }`}
-            />
-          )}
-        </AnimatePresence>
+        {/* 跨分页常驻麦克风声控与 AI 用户语气识别面板 */}
+        <ButlerVoiceControlDock
+          isOpen={voiceDockOpen}
+          isProcessing={isVoiceProcessing}
+          autoExecute={autoExecuteVoice}
+          onToggleAutoExecute={() => setAutoExecuteVoice((v) => !v)}
+          latestTone={latestVoiceTelemetry?.tone ?? null}
+          latestCommand={latestVoiceTelemetry?.command ?? null}
+          latestTranscript={latestVoiceTelemetry?.transcript}
+          powerSavingMode={powerSavingMode}
+          recordingSignal={voiceRecordingSignal}
+          onSubmitVoicePayload={handleSubmitVoicePayload}
+          onQuickVoicePrompt={handleQuickVoiceExample}
+          onClearToneBanner={() => setLatestVoiceTelemetry(null)}
+          onCloseDock={() => setVoiceDockOpen(false)}
+          onNotify={onNotify}
+        />
         {/* ===================== TAB 1: 智能管家 AI 对话 (推荐/查询/处理/建议) ===================== */}
         {activeTab === 'ai' && (
           <div className="flex-1 flex flex-col h-full min-h-0">
@@ -4921,13 +6046,15 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
               {/* 针对当前选中能力的智能快捷提问标签 */}
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-0.5">
                 {(activeCapFilter === 'all'
-                  ? [
-                      '出示我的核销通行码',
-                      '待核销体验项目',
-                      '推荐当季避世套餐',
-                      '今日天气与穿衣指南',
-                      '我的积分与优惠券',
-                    ]
+                  ? vacationPersona
+                    ? [...personaProfile.welcomeQuickPrompts, '我的积分与优惠券']
+                    : [
+                        '出示我的核销通行码',
+                        '待核销体验项目',
+                        '推荐当季避世套餐',
+                        '今日天气与穿衣指南',
+                        '我的积分与优惠券',
+                      ]
                   : CAPABILITY_PILL_CONFIG.find(
                       (c) => c.key === activeCapFilter
                     )?.quickPrompts ?? []
@@ -4947,7 +6074,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
             {/* 对话消息滚动流 */}
             <div
               ref={chatScrollRef}
-              className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4 min-h-0"
+              className="flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-4 space-y-4 min-h-0"
             >
               <AnimatePresence>
                 {aiMessages.map((msg, msgIdx) => {
@@ -4975,6 +6102,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                           text: msg.text,
                           actionCard: msg.actionCard,
                           recommendations: msg.recommendations,
+                          vacationPersona,
                         })
                       : null;
 
@@ -5014,21 +6142,45 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                       }`}
                     >
                       {msg.sender === 'user' ? (
-                        <div className="max-w-[85%] rounded-2xl rounded-tr-xs px-3.5 py-2.5 bg-[var(--pri-d)] text-white text-xs leading-relaxed shadow-xs">
-                          <p className="whitespace-pre-wrap">{msg.text}</p>
-                          <div className="text-[9.5px] opacity-75 text-right mt-1 tabular-nums">
-                            {formatTimeShort(msg.createdAt)}
+                        <div className="max-w-[86%] flex flex-col items-end gap-1">
+                          {msg.isVoiceInput && msg.voiceTone && (
+                            <div className="flex items-center gap-1 flex-wrap justify-end">
+                              <UserVoiceToneBadge
+                                analysis={msg.voiceTone}
+                                compact
+                              />
+                            </div>
+                          )}
+                          <div className="w-full rounded-2xl rounded-tr-xs px-3.5 py-2.5 bg-[var(--pri-d)] text-white dark:bg-[var(--pri)] dark:text-[#0b0c0e] text-xs leading-relaxed shadow-xs">
+                            {msg.isVoiceInput && (
+                              <div className="flex items-center gap-1 text-[10px] font-bold opacity-85 mb-0.5">
+                                <Mic className="w-3 h-3 shrink-0" />
+                                <span>
+                                  语音指令
+                                  {msg.voiceDurationMs
+                                    ? ` · ${(msg.voiceDurationMs / 1000).toFixed(1)}s`
+                                    : ''}
+                                </span>
+                              </div>
+                            )}
+                            <p className="whitespace-pre-wrap">{msg.text}</p>
+                            <div className="text-[9.5px] opacity-75 text-right mt-1 tabular-nums">
+                              {formatTimeShort(msg.createdAt)}
+                            </div>
                           </div>
                         </div>
                       ) : (
-                        <div className="flex items-start gap-2 max-w-[97%]">
+                        <div className="flex items-start gap-2.5 max-w-[97%]">
                           {/* AI 情感拟人头像（高阶情绪解析映射至 ButlerReactionConfig SVG 动效库） */}
                           {resolvedAiEmotion && (
-                            <div className="pt-0.5 shrink-0">
+                            <div className="pt-0.5 shrink-0 relative z-30">
                               <ButlerEmotionAvatar
                                 emotion={resolvedAiEmotion.emotion}
                                 emotionLabel={resolvedAiEmotion.label}
                                 reactionId={resolvedAiEmotion.reactionId}
+                                preferredHappyReaction={
+                                  personaProfile.preferredHappyMorphTarget
+                                }
                                 isKeyDecisionMoment={resolvedAiEmotion.isKeyDecisionMoment}
                                 decisionCueLabel={resolvedAiEmotion.decisionCueLabel}
                                 size="md"
@@ -5036,7 +6188,6 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                 powerSavingMode={powerSavingMode}
                                 onTriggerReaction={(kind, cueLabel) =>
                                   triggerHeaderButlerReaction(kind, {
-                                    openGlassesPrompt: false,
                                     playAudio: true,
                                     durationMs: 4200,
                                     decisionCueLabel: cueLabel,
@@ -5047,7 +6198,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                             </div>
                           )}
 
-                          <div className="relative flex-1 min-w-0 space-y-1.5">
+                          <div className="relative z-20 flex-1 min-w-0 space-y-1.5">
                             {/* AI 卡片执行成功时在气泡上方释放轻量粒子动效 */}
                             {celebratingAiMsgs[msg.id] && (
                               <ButlerSuccessParticleBurst
@@ -5107,7 +6258,11 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                               }}
                             >
                               <div
-                                className={`relative overflow-hidden rounded-2xl rounded-tl-xs px-3.5 py-3 bg-[var(--card)] border text-xs text-[var(--tx)] space-y-2 transition-shadow ${
+                                className={`relative overflow-hidden rounded-2xl rounded-tl-xs px-3.5 py-3 border text-xs text-[var(--tx)] space-y-2 transition-shadow ${
+                                  powerSavingMode
+                                    ? 'bg-[var(--card)]/94'
+                                    : 'bg-[var(--card)]/86 backdrop-blur-sm'
+                                } ${
                                   aiBubbleGlowMeta.bubbleBorderGlowClass
                                 } ${isRunningAiBubble ? 'butler-reply-breathing' : ''}`}
                               >
@@ -5130,8 +6285,14 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                     />
                                   )}
 
+                                {/* 气泡底部淡淡遮罩渐变，提升表情光晕叠加时的文字对比度与可读性 */}
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--card)]/65 via-[var(--card)]/22 to-transparent z-0"
+                                />
+
                                 {/* 头部管家标识、呼吸灯感知点、情绪倾向与能力徽标 */}
-                                <div className="relative flex items-center justify-between gap-1.5 border-b border-[var(--line2)] pb-1.5">
+                                <div className="relative z-10 flex items-center justify-between gap-1.5 border-b border-[var(--line2)] pb-1.5">
                                   <div className="flex items-center gap-1.5 min-w-0 font-extrabold text-[var(--tx)]">
                                     <span className="truncate">{butler.name}</span>
                                     <ButlerPresenceBreathingDot
@@ -5170,7 +6331,8 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                 )}
                               </div>
 
-                            {/* 回复内容（支持 Markdown 排版、目的地/预订码可交互链接、打字机与气象/交通热力标记） */}
+                            {/* 回复内容（置于 z-10 层，支持 Markdown 排版、目的地/预订码可交互链接、打字机与气象/交通热力标记） */}
+                            <div className="relative z-10 space-y-2">
                             <ButlerTypewriterText
                               text={msg.text}
                               active={isCurrentlyTyping}
@@ -5187,6 +6349,14 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                               }}
                               className="leading-relaxed text-[12.5px] text-[var(--tx)]"
                             />
+
+                            {msg.voiceCommand &&
+                              msg.voiceCommand.commandType !== 'chat_only' &&
+                              !isCurrentlyTyping && (
+                                <VoiceCommandExecutionChip
+                                  command={msg.voiceCommand}
+                                />
+                              )}
 
                             {/* 核心动作卡片（打字完成后弹簧渐显） */}
                             <AnimatePresence>
@@ -5340,6 +6510,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                             <div className="text-[9.5px] text-[var(--tx3)] tabular-nums pt-1 text-right">
                               {formatTimeShort(msg.createdAt)}
                             </div>
+                            </div>
                               </div>
                             </motion.div>
 
@@ -5487,7 +6658,28 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
               </AnimatePresence>
             </div>
 
-            {/* 底部输入框 */}
+            {/* 弹窗内底部智能进度条（AI 对话输入框上方固定停靠，支持左右滑动切换多节点进度） */}
+            <AnimatePresence>
+              {modalPreviewItems.length > 0 && (
+                <ButlerStatusPreviewBubble
+                  key="modal-ai-smart-progress-bar"
+                  items={modalPreviewItems}
+                  powerSavingMode={powerSavingMode}
+                  placement="modal-bottom"
+                  onJump={handleJumpFromPreview}
+                  onDismissItem={(dismissedKey) =>
+                    setDismissedPreviewKeys((prev) =>
+                      prev.includes(dismissedKey)
+                        ? prev
+                        : [...prev, dismissedKey]
+                    )
+                  }
+                  className="px-3 pb-2 pt-1 bg-[var(--bg)]/90 border-t border-[var(--line2)] shrink-0"
+                />
+              )}
+            </AnimatePresence>
+
+            {/* 底部输入框（集成麦克风声控按钮） */}
             <div className="p-3 bg-[var(--card)] border-t border-[var(--line)] space-y-2 shrink-0">
               <form
                 onSubmit={(e) => {
@@ -5496,18 +6688,35 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                 }}
                 className="flex items-center gap-2"
               >
+                <button
+                  type="button"
+                  disabled={isAiThinking || isVoiceProcessing}
+                  onClick={() => {
+                    setVoiceDockOpen(true);
+                    setVoiceRecordingSignal((s) => s + 1);
+                  }}
+                  aria-label="语音指令控制管家"
+                  title="点击说话：语音控制管家服务并同步识别您的语气"
+                  className={`w-10 h-10 min-w-[40px] rounded-2xl border flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition-all shrink-0 ${
+                    voiceDockOpen
+                      ? 'bg-[var(--acc)] text-white border-[var(--acc)] shadow-xs'
+                      : 'bg-[var(--bg)] border-[var(--line)] text-[var(--pri-d)] dark:text-[var(--pri)] hover:border-[var(--pri)]/45'
+                  }`}
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
                 <input
                   type="text"
                   value={aiInputText}
                   onChange={(e) => setAiInputText(e.target.value)}
-                  placeholder="向专属管家提问推荐、查询资产、处理核销或获取建议..."
+                  placeholder="向专属管家提问，或点左侧麦克风语音直控..."
                   className="flex-1 min-w-0 min-h-[42px] px-3.5 py-2 rounded-2xl bg-[var(--bg)] border border-[var(--line)] text-xs text-[var(--tx)] focus:outline-hidden focus:border-[var(--pri)] transition-colors"
                 />
                 <button
                   type="submit"
                   disabled={!aiInputText.trim() || isAiThinking}
                   aria-label="发送消息"
-                  className="w-10 h-10 min-w-[40px] rounded-2xl bg-[var(--pri-d)] text-white flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition-transform shrink-0 shadow-xs"
+                  className="w-10 h-10 min-w-[40px] rounded-2xl bg-[var(--acc)] text-white flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition-transform shrink-0 shadow-xs"
                 >
                   <Send className="w-4 h-4" />
                 </button>
@@ -5835,7 +7044,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                             ref={(el) => {
                               ticketThreadRefs.current[req.id] = el;
                             }}
-                            className="space-y-2 max-h-60 overflow-y-auto pr-0.5 pt-3.5"
+                            className="space-y-2 max-h-60 overflow-y-auto pr-0.5 pt-5"
                           >
                             <AnimatePresence initial={false}>
                               {req.messages.map((msg, tMsgIdx) => {
@@ -5861,6 +7070,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                         text: msg.text,
                                         tag: msg.tag,
                                         ticketStatus: req.status,
+                                        vacationPersona,
                                       })
                                     : null;
                                 const ticketBubbleGlowMeta = resolvedTicketEmotion
@@ -5919,18 +7129,21 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                     }`}
                                   >
                                     <div
-                                      className={`flex items-start gap-1.5 ${
+                                      className={`flex items-start gap-2 ${
                                         msg.sender === 'user'
                                           ? 'max-w-[88%] justify-end'
                                           : 'max-w-[95%]'
                                       }`}
                                     >
                                       {msg.sender === 'butler' && resolvedTicketEmotion && (
-                                        <div className="pt-0.5 shrink-0">
+                                        <div className="pt-0.5 shrink-0 relative z-30">
                                           <ButlerEmotionAvatar
                                             emotion={resolvedTicketEmotion.emotion}
                                             emotionLabel={resolvedTicketEmotion.label}
                                             reactionId={resolvedTicketEmotion.reactionId}
+                                            preferredHappyReaction={
+                                              personaProfile.preferredHappyMorphTarget
+                                            }
                                             isKeyDecisionMoment={resolvedTicketEmotion.isKeyDecisionMoment}
                                             decisionCueLabel={resolvedTicketEmotion.decisionCueLabel}
                                             size="sm"
@@ -5938,7 +7151,6 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                             powerSavingMode={powerSavingMode}
                                             onTriggerReaction={(kind, cueLabel) =>
                                               triggerHeaderButlerReaction(kind, {
-                                                openGlassesPrompt: false,
                                                 playAudio: true,
                                                 durationMs: 4200,
                                                 decisionCueLabel: cueLabel,
@@ -5948,7 +7160,7 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                           />
                                         </div>
                                       )}
-                                      <div className="relative flex-1 min-w-0 space-y-1">
+                                      <div className="relative z-20 flex-1 min-w-0 space-y-1">
                                         {/* 状态变更为「已就绪」或「已完成」时在消息气泡上方触发微礼花/成功粒子 */}
                                         {msg.sender === 'butler' &&
                                           celebratingTicketMsgs[msg.id] && (
@@ -6020,7 +7232,11 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                             className={`relative overflow-hidden w-full rounded-2xl px-3 py-2 text-[11px] leading-relaxed ${
                                               msg.sender === 'user'
                                                 ? 'bg-[var(--pri-d)] text-white'
-                                                : `bg-[var(--bg)] border text-[var(--tx)] rounded-tl-xs transition-shadow ${
+                                                : `${
+                                                    powerSavingMode
+                                                      ? 'bg-[var(--bg)]/94'
+                                                      : 'bg-[var(--bg)]/86 backdrop-blur-sm'
+                                                  } border text-[var(--tx)] rounded-tl-xs transition-shadow ${
                                                     ticketBubbleGlowMeta.bubbleBorderGlowClass
                                                   } ${
                                                     isRunningTicketBubble
@@ -6051,7 +7267,13 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                                 />
                                               )}
                                             {msg.sender === 'butler' && (
-                                              <div className="relative flex items-center justify-between gap-1.5 text-[10px] font-extrabold text-[var(--pri-d)] dark:text-[var(--pri)] mb-0.5">
+                                              <div
+                                                aria-hidden="true"
+                                                className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-[var(--bg)]/95 via-[var(--bg)]/55 to-transparent z-0"
+                                              />
+                                            )}
+                                            {msg.sender === 'butler' && (
+                                              <div className="relative z-10 flex items-center justify-between gap-1.5 text-[10px] font-extrabold text-[var(--pri-d)] dark:text-[var(--pri)] mb-0.5">
                                                 <div className="flex items-center gap-1.5 min-w-0">
                                                   <ButlerPresenceBreathingDot
                                                     active={isTicketTyping}
@@ -6077,39 +7299,41 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
                                                 )}
                                               </div>
                                             )}
-                                            <ButlerTypewriterText
-                                              text={msg.text}
-                                              active={isTicketTyping}
-                                              powerSavingMode={powerSavingMode}
-                                              highlightAdvisories={
-                                                msg.sender === 'butler'
-                                              }
-                                              enableRichFormatting={
-                                                msg.sender === 'butler'
-                                              }
-                                              entityMatcher={
-                                                msg.sender === 'butler'
-                                                  ? entityMatcher
-                                                  : undefined
-                                              }
-                                              onEntityClick={
-                                                msg.sender === 'butler'
-                                                  ? handleEntityLinkClick
-                                                  : undefined
-                                              }
-                                              onComplete={() => {
-                                                setTypingTicketMsgIds((prev) =>
-                                                  prev.filter(
-                                                    (id) => id !== msg.id
-                                                  )
-                                                );
-                                              }}
-                                              className={
-                                                msg.sender === 'butler'
-                                                  ? 'leading-relaxed'
-                                                  : 'whitespace-pre-line'
-                                              }
-                                            />
+                                            <div className="relative z-10">
+                                              <ButlerTypewriterText
+                                                text={msg.text}
+                                                active={isTicketTyping}
+                                                powerSavingMode={powerSavingMode}
+                                                highlightAdvisories={
+                                                  msg.sender === 'butler'
+                                                }
+                                                enableRichFormatting={
+                                                  msg.sender === 'butler'
+                                                }
+                                                entityMatcher={
+                                                  msg.sender === 'butler'
+                                                    ? entityMatcher
+                                                    : undefined
+                                                }
+                                                onEntityClick={
+                                                  msg.sender === 'butler'
+                                                    ? handleEntityLinkClick
+                                                    : undefined
+                                                }
+                                                onComplete={() => {
+                                                  setTypingTicketMsgIds((prev) =>
+                                                    prev.filter(
+                                                      (id) => id !== msg.id
+                                                    )
+                                                  );
+                                                }}
+                                                className={
+                                                  msg.sender === 'butler'
+                                                    ? 'leading-relaxed'
+                                                    : 'whitespace-pre-line'
+                                                }
+                                              />
+                                            </div>
                                           </div>
                                         </motion.div>
                                       </div>
@@ -6265,6 +7489,26 @@ export const ButlerServiceModal: React.FC<ButlerServiceModalProps> = ({
             )}
           </div>
         )}
+        {/* 非 AI 对话分页时，在模态框底部停靠智能进度条 */}
+        <AnimatePresence>
+          {activeTab !== 'ai' && modalPreviewItems.length > 0 && (
+            <ButlerStatusPreviewBubble
+              key="modal-footer-smart-progress-bar"
+              items={modalPreviewItems}
+              powerSavingMode={powerSavingMode}
+              placement="modal-bottom"
+              onJump={handleJumpFromPreview}
+              onDismissItem={(dismissedKey) =>
+                setDismissedPreviewKeys((prev) =>
+                  prev.includes(dismissedKey)
+                    ? prev
+                    : [...prev, dismissedKey]
+                )
+              }
+              className="px-3 pb-2.5 pt-1.5 bg-[var(--bg)]/95 border-t border-[var(--line2)] shrink-0"
+            />
+          )}
+        </AnimatePresence>
       </div>
 
       {/* 智能管家 AR 视界空间全息实景透视弹窗 */}

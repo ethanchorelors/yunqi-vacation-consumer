@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
@@ -406,6 +406,18 @@ export const RegionalCustomsSection: React.FC<RegionalCustomsSectionProps> = ({
     );
   }, [selectedCategory]);
 
+  useEffect(() => {
+    if (!pinnedCustomsId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPinnedCustomsId(null);
+        setHoveredCustomsId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pinnedCustomsId]);
+
   const handleToggleLayer = (item: RegionalCustomsItem) => {
     triggerHapticFeedback('tap', !powerSavingMode);
     setPinnedCustomsId((prev) => (prev === item.id ? null : item.id));
@@ -445,32 +457,42 @@ export const RegionalCustomsSection: React.FC<RegionalCustomsSectionProps> = ({
         }}
         className="flex items-center justify-between gap-2"
       >
-        <h2 className="text-[18px] font-semibold tracking-tight text-[var(--tx)]">
+        <h2 className="font-editorial text-[18px] sm:text-[20px] font-bold tracking-tight text-[var(--tx)] leading-tight">
           地域与异域风情
         </h2>
 
-        {onOpenAll ? (
+        {selectedCategory !== 'all' ? (
+          <button
+            type="button"
+            onClick={() => {
+              triggerHapticFeedback('tap', !powerSavingMode);
+              setSelectedCategory('all');
+            }}
+            className="inline-flex items-center gap-1 min-h-9 px-3 rounded-xl text-[12px] font-semibold text-[var(--pri-d)] dark:text-[var(--pri)] hover:bg-[var(--pri-xl)] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <span>查看全部</span>
+            <ChevronRight className="w-4 h-4" strokeWidth={1.6} />
+          </button>
+        ) : onOpenAll ? (
           <button
             type="button"
             onClick={() => {
               triggerHapticFeedback('tap', !powerSavingMode);
               onOpenAll();
             }}
-            className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--tx2)] hover:text-[var(--tx)] cursor-pointer min-h-[36px] shrink-0 transition-colors"
+            className="inline-flex items-center gap-1 min-h-9 px-3 rounded-xl text-[12px] font-semibold text-[var(--pri-d)] dark:text-[var(--pri)] hover:bg-[var(--pri-xl)] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
-            <span>全部</span>
-            <span className="w-6 h-6 inline-flex items-center justify-center">
-              <ChevronRight className="w-[18px] h-[18px]" strokeWidth={1.5} />
-            </span>
+            <span>全部风情</span>
+            <ChevronRight className="w-4 h-4" strokeWidth={1.6} />
           </button>
         ) : null}
       </motion.div>
 
-      {/* 与『精选主题专题』一致的全宽分段选择器 */}
+      {/* 与发现页完全统一的分段选择器 */}
       <div
         role="tablist"
         aria-label="风情目的地分类"
-        className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--card)] surface-subtle"
+        className="grid grid-cols-4 w-full sm:w-auto sm:inline-grid sm:min-w-[360px] gap-1 p-1 rounded-xl bg-[var(--card)] border border-[var(--line)]"
       >
         {CUSTOMS_CATEGORY_TABS.map((tab) => {
           const active = selectedCategory === tab.key;
@@ -492,16 +514,16 @@ export const RegionalCustomsSection: React.FC<RegionalCustomsSectionProps> = ({
                   });
                 }
               }}
-              className={`relative min-w-0 truncate py-2 px-2 rounded-lg text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              className={`relative min-w-0 min-h-[36px] truncate py-1.5 px-3 rounded-lg text-[12px] whitespace-nowrap cursor-pointer transition-colors ${
                 active
-                  ? 'text-[var(--tx)]'
-                  : 'text-[var(--tx2)] hover:text-[var(--tx)]'
+                  ? 'text-[var(--pri-d)] dark:text-[var(--tx)] font-semibold'
+                  : 'text-[var(--tx2)] hover:text-[var(--tx)] font-medium'
               }`}
             >
               {active && (
                 <SegmentedSlidePill
                   layoutId="regional-customs-tab-pill"
-                  className="bg-[var(--bg)]"
+                  className="bg-[var(--pri-xl)] dark:bg-[var(--bg)] shadow-2xs"
                 />
               )}
               <span className="relative z-10">{tab.label}</span>
@@ -510,13 +532,22 @@ export const RegionalCustomsSection: React.FC<RegionalCustomsSectionProps> = ({
         })}
       </div>
 
-      {/* 横向卡片流：支持磁吸对齐与右缘渐隐提示 */}
-      <div
-        ref={scrollContainerRef}
-        onPointerDown={(e) => e.stopPropagation()}
-        className="w-full min-w-0 flex items-stretch gap-4 overflow-x-auto no-scrollbar py-1 -my-1 pr-4 scroll-smooth snap-x snap-mandatory [mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)]"
-      >
-        {visibleItems.map((item, cardIdx) => {
+      {/* 横向卡片流：支持磁吸对齐、分类切换过渡与右缘渐隐提示 */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={selectedCategory}
+          ref={scrollContainerRef}
+          initial={{ opacity: 1 }}
+          animate={{ opacity: 1 }}
+          exit={
+            powerSavingMode
+              ? { opacity: 0, transition: { duration: 0.08 } }
+              : { opacity: 0, y: -6, transition: { duration: 0.12, ease: APPLE_EASE } }
+          }
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-full min-w-0 flex items-stretch gap-4 overflow-x-auto no-scrollbar py-1 -my-1 pr-4 scroll-smooth snap-x snap-mandatory [mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)]"
+        >
+          {visibleItems.map((item, cardIdx) => {
           const themeMeta = THEME_LIBRARY[item.theme];
           const isLayerOpen =
             pinnedCustomsId === item.id || hoveredCustomsId === item.id;
@@ -708,11 +739,12 @@ export const RegionalCustomsSection: React.FC<RegionalCustomsSectionProps> = ({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
+                            triggerHapticFeedback('tap', !powerSavingMode);
                             setPinnedCustomsId(null);
                             setHoveredCustomsId(null);
                           }}
                           aria-label="关闭文化指数详情"
-                          className="w-8 h-8 rounded-full bg-[var(--bg)] text-[var(--tx2)] hover:text-[var(--tx)] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                          className="w-9 h-9 rounded-full bg-[var(--bg)] text-[var(--tx2)] hover:text-[var(--tx)] active:scale-95 flex items-center justify-center cursor-pointer transition-all shrink-0"
                         >
                           <X className="w-[18px] h-[18px]" strokeWidth={1.5} />
                         </button>
@@ -781,7 +813,8 @@ export const RegionalCustomsSection: React.FC<RegionalCustomsSectionProps> = ({
             </StaggerRevealItem>
           );
         })}
-      </div>
+        </motion.div>
+      </AnimatePresence>
     </section>
   );
 };

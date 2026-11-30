@@ -14,18 +14,20 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { THEME_LIBRARY } from '../data/resortData';
-import { getResortCover } from '../data/resortImagery';
+import { useLivePackageRating } from '../data/packageReviewsData';
 import { BookingOrder, PackageItem, ThemeKey } from '../types/resort';
 import { exportItineraryIcs } from '../utils/exportItineraryIcs';
 import { playHeartBloomChime, triggerHapticFeedback } from '../utils/haptics';
 import { HolidaySpec } from '../utils/holidayAtmosphere';
 import { Highlight } from './Highlight';
+import { ThemeArtwork } from './ThemeArtwork';
 import { APPLE_EASE, APPLE_SPRING_SNAPPY } from '../utils/motionPrimitives';
 
 export interface PackageCardProps {
   pkg: PackageItem;
   appliedTheme?: ThemeKey;
   onSelect: (pkg: PackageItem) => void;
+  onOpenReviews?: (pkg: PackageItem) => void;
   onSharePoster?: (pkg: PackageItem) => void;
   onOpenPriceCompare?: (pkg: PackageItem) => void;
   isSaved?: boolean;
@@ -44,11 +46,7 @@ export interface PackageCardProps {
 function buildQuickCalendarOrder(pkg: PackageItem): BookingOrder {
   const target = new Date();
   target.setDate(target.getDate() + 7);
-  const ymd = [
-    target.getFullYear(),
-    String(target.getMonth() + 1).padStart(2, '0'),
-    String(target.getDate()).padStart(2, '0'),
-  ].join('-');
+  const ymd = target.toISOString().slice(0, 10);
   const id = `PLAN-${pkg.id}-${ymd}`;
   return {
     id,
@@ -78,6 +76,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
   pkg,
   appliedTheme,
   onSelect,
+  onOpenReviews,
   onSharePoster,
   onOpenPriceCompare,
   isSaved = false,
@@ -94,6 +93,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
 }) => {
   const effectiveTheme = appliedTheme ?? pkg.theme;
   const themeMeta = THEME_LIBRARY[pkg.theme];
+  const liveSummary = useLivePackageRating(pkg);
 
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
   const [calendarSavedNote, setCalendarSavedNote] = useState(false);
@@ -103,6 +103,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
   const longPressTimerRef = useRef<number | null>(null);
   const saveLongPressTimerRef = useRef<number | null>(null);
   const wishToastTimerRef = useRef<number | null>(null);
+  const cardContainerRef = useRef<HTMLDivElement | null>(null);
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const savePointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressNextClickRef = useRef(false);
@@ -134,6 +135,29 @@ export const PackageCard: React.FC<PackageCardProps> = ({
     },
     []
   );
+
+  useEffect(() => {
+    if (!quickMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setQuickMenuOpen(false);
+      }
+    };
+    const onPointerDownOutside = (e: PointerEvent) => {
+      if (
+        cardContainerRef.current &&
+        !cardContainerRef.current.contains(e.target as Node)
+      ) {
+        setQuickMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDownOutside);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDownOutside);
+    };
+  }, [quickMenuOpen]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -168,7 +192,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
   };
 
   return (
-    <div className="relative h-full w-full">
+    <div ref={cardContainerRef} className="relative h-full w-full">
       <motion.article
         data-theme={effectiveTheme}
         whileTap={{ scale: 0.985 }}
@@ -205,11 +229,11 @@ export const PackageCard: React.FC<PackageCardProps> = ({
       >
         {/* 卡片媒体区（采用租户在配置产品时指定的主题插画与色彩） */}
         <div className={`relative w-full overflow-hidden ${compact ? 'h-32' : 'h-40'}`}>
-          <img
-            src={getResortCover(pkg.theme)}
-            alt={`${pkg.destination}目的地灵感图`}
-            loading="lazy"
-            className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+          <ThemeArtwork
+            theme={pkg.theme}
+            gradient={pkg.gradient}
+            compact={compact}
+            className="w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.04]"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent" />
 
@@ -235,10 +259,10 @@ export const PackageCard: React.FC<PackageCardProps> = ({
             <span
               className={`absolute ${
                 typeof rankIndex === 'number' ? 'top-2.5 left-10' : 'top-2.5 left-2.5'
-              } inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/50 backdrop-blur-xs text-[10px] font-bold text-amber-200`}
+              } max-w-[118px] inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/50 backdrop-blur-xs text-[10px] font-bold text-amber-200`}
             >
               <Flame className="w-3 h-3 text-amber-300 shrink-0" />
-              <span>{trendBadge}</span>
+              <span className="truncate">{trendBadge}</span>
             </span>
           )}
 
@@ -277,7 +301,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
 
           {/* 右上角快捷收藏按钮（抛物线飞入动画 + 长按连续心形粒子彩蛋） */}
           {onToggleSave && (
-            <div className="absolute top-2 right-2">
+            <div className="absolute top-1.5 right-1.5">
               <AnimatePresence>
                 {savePulseKey > 0 && (
                   <motion.span
@@ -423,7 +447,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                 }
                 title="点击收藏 · 长按心愿绽放"
                 aria-pressed={isSaved}
-                className={`relative w-9 h-9 rounded-full flex items-center justify-center backdrop-blur-xs cursor-pointer transition-colors ${
+                className={`relative w-10 h-10 rounded-full flex items-center justify-center backdrop-blur-xs cursor-pointer transition-colors ${
                   isSaved
                     ? 'bg-white text-[var(--acc)] shadow-xs'
                     : 'bg-black/38 text-white hover:bg-black/55'
@@ -474,10 +498,23 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               </span>
             </span>
             {showRating ? (
-              <span className="inline-flex items-center gap-1 tabular-nums drop-shadow-xs shrink-0">
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  triggerHapticFeedback('tap');
+                  (onOpenReviews ?? onSelect)(pkg);
+                }}
+                aria-label={`查看 ${liveSummary.averageRating.toFixed(1)} 分 ${liveSummary.totalReviews} 条评价`}
+                className="inline-flex items-center gap-1 tabular-nums drop-shadow-xs shrink-0 rounded-md px-1.5 py-0.5 bg-black/35 hover:bg-black/55 backdrop-blur-xs transition-colors cursor-pointer"
+              >
                 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" strokeWidth={1.5} />
-                <span>{pkg.rating.toFixed(1)}</span>
-              </span>
+                <span>{liveSummary.averageRating.toFixed(1)}</span>
+                <span className="text-[10.5px] opacity-85">
+                  ({liveSummary.totalReviews})
+                </span>
+              </button>
             ) : (
               <span className="tabular-nums opacity-90 drop-shadow-xs shrink-0">
                 已售 {pkg.soldCount}
@@ -505,14 +542,29 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                   </>
                 )}
               </div>
-              {dynamicTrendTag && (
+              {dynamicTrendTag ? (
                 <span
                   title={dynamicTrendReason}
                   className="font-semibold text-[var(--acc)] whitespace-nowrap shrink-0"
                 >
                   {dynamicTrendTag}
                 </span>
-              )}
+              ) : !showRating ? (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    triggerHapticFeedback('tap');
+                    (onOpenReviews ?? onSelect)(pkg);
+                  }}
+                  aria-label={`查看 ${liveSummary.averageRating.toFixed(1)} 分 ${liveSummary.totalReviews} 条评价`}
+                  className="inline-flex items-center gap-0.5 font-semibold text-[var(--tx2)] hover:text-[var(--pri-d)] dark:hover:text-[var(--pri)] whitespace-nowrap shrink-0 tabular-nums cursor-pointer"
+                >
+                  <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" strokeWidth={1.5} />
+                  <span>{liveSummary.averageRating.toFixed(1)}</span>
+                </button>
+              ) : null}
             </div>
 
             <h3 className={`font-semibold text-[var(--tx)] leading-snug line-clamp-2 ${compact ? 'text-[14px]' : 'text-[16px]'}`}>
@@ -545,28 +597,13 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                 </span>
               ) : (
                 <span className="text-[12px] font-normal text-[var(--tx3)] tabular-nums shrink-0">
-                  含 {pkg.serviceCount} 项服务
+                  {pkg.serviceCount}项含
                 </span>
               )}
             </div>
 
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                triggerHapticFeedback('tap');
-                onSelect(pkg);
-              }}
-              onKeyDown={(e) => e.stopPropagation()}
-              className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--pri-xl)] px-3 py-2 text-[13px] font-semibold text-[var(--pri-d)] transition-colors hover:bg-[var(--pri)]/15 dark:text-[var(--pri)] cursor-pointer"
-            >
-              <Eye className="w-4 h-4 shrink-0" strokeWidth={1.8} />
-              <span>查看套餐</span>
-            </button>
-
             {(onSharePoster || onOpenPriceCompare) && (
-              <div className="flex items-center justify-between gap-2 transition-opacity duration-200 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+              <div className="flex items-center justify-between gap-2 transition-all duration-200 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:translate-y-0.5 [@media(hover:hover)]:pointer-events-none group-hover:opacity-100 group-hover:translate-y-0 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:translate-y-0 group-focus-within:pointer-events-auto">
                 {onSharePoster && (
                   <button
                     type="button"
@@ -577,7 +614,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                       onSharePoster(pkg);
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
-                    className="flex-1 min-w-0 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-[var(--bg)] hover:bg-[var(--line2)] text-[12px] font-medium text-[var(--tx)] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap min-h-[36px]"
+                    className="flex-1 min-w-0 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-[var(--bg)] hover:bg-[var(--line2)] text-[12px] font-medium text-[var(--tx)] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap min-h-[40px]"
                   >
                     <span className="w-6 h-6 inline-flex items-center justify-center shrink-0">
                       <Sparkles className="w-[18px] h-[18px] text-[var(--acc)]" strokeWidth={1.5} />
@@ -598,7 +635,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                     onKeyDown={(e) => e.stopPropagation()}
                     aria-label={`打开 ${pkg.title} AI 比价助手`}
                     title="AI 比价助手"
-                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--bg)] hover:bg-[var(--line2)] text-[12px] font-medium text-[var(--acc)] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap shrink-0 min-h-[36px]"
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--bg)] hover:bg-[var(--line2)] text-[12px] font-medium text-[var(--acc)] active:scale-[0.97] transition-all cursor-pointer whitespace-nowrap shrink-0 min-h-[40px]"
                   >
                     <span className="w-6 h-6 inline-flex items-center justify-center shrink-0">
                       <Scale className="w-[18px] h-[18px]" strokeWidth={1.5} />
@@ -627,16 +664,16 @@ export const PackageCard: React.FC<PackageCardProps> = ({
             className="absolute inset-x-2 top-1/2 -translate-y-1/2 z-30 rounded-2xl bg-[var(--card)]/95 backdrop-blur-md border border-[var(--pri)]/35 shadow-2xl p-2 space-y-1"
           >
             <div className="flex items-center justify-between px-2 py-1 border-b border-[var(--line2)]">
-              <span className="text-[10.5px] font-extrabold text-[var(--tx2)] truncate">
+              <span className="text-[11px] font-semibold text-[var(--tx2)] truncate">
                 {pkg.destination} · 快捷操作
               </span>
               <button
                 type="button"
                 onClick={() => setQuickMenuOpen(false)}
                 aria-label="关闭快捷菜单"
-                className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--tx3)] hover:bg-[var(--bg)] cursor-pointer"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--tx3)] hover:bg-[var(--bg)] cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" strokeWidth={1.5} />
               </button>
             </div>
 
@@ -647,9 +684,9 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                 setQuickMenuOpen(false);
                 onSelect(pkg);
               }}
-              className="w-full min-h-[40px] px-2.5 py-2 rounded-xl hover:bg-[var(--pri-xl)] flex items-center gap-2 text-xs font-bold text-[var(--tx)] cursor-pointer text-left"
+              className="w-full min-h-[40px] px-2.5 py-2 rounded-xl hover:bg-[var(--pri-xl)] flex items-center gap-2 text-xs font-semibold text-[var(--tx)] cursor-pointer text-left transition-colors"
             >
-              <Eye className="w-4 h-4 text-[var(--pri-d)] dark:text-[var(--pri)] shrink-0" />
+              <Eye className="w-[18px] h-[18px] text-[var(--pri-d)] dark:text-[var(--pri)] shrink-0" strokeWidth={1.5} />
               <span>查看详情</span>
             </button>
 
@@ -657,19 +694,14 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               type="button"
               role="menuitem"
               onClick={handleAddToCalendar}
-              className="w-full min-h-[40px] px-2.5 py-2 rounded-xl hover:bg-[var(--pri-xl)] flex items-center gap-2 text-xs font-bold text-[var(--tx)] cursor-pointer text-left"
+              className="w-full min-h-[40px] px-2.5 py-2 rounded-xl hover:bg-[var(--pri-xl)] flex items-center gap-2 text-xs font-semibold text-[var(--tx)] cursor-pointer text-left transition-colors"
             >
               {calendarSavedNote ? (
-                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <Check className="w-[18px] h-[18px] text-emerald-600 shrink-0" strokeWidth={1.5} />
               ) : (
-                <CalendarPlus className="w-4 h-4 text-[var(--pri-d)] dark:text-[var(--pri)] shrink-0" />
+                <CalendarPlus className="w-[18px] h-[18px] text-[var(--pri-d)] dark:text-[var(--pri)] shrink-0" strokeWidth={1.5} />
               )}
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span>{calendarSavedNote ? '已导出意向日历 (.ics)' : '导出意向日历'}</span>
-                <span className="text-[10px] font-medium text-[var(--tx2)]">
-                  默认入住 7 天后 · 2 位成人
-                </span>
-              </span>
+              <span>{calendarSavedNote ? '已导出行程日历 (.ics)' : '添加到日历'}</span>
             </button>
 
             {onOpenPriceCompare && (
@@ -680,9 +712,9 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                   setQuickMenuOpen(false);
                   onOpenPriceCompare(pkg);
                 }}
-                className="w-full min-h-[40px] px-2.5 py-2 rounded-xl hover:bg-[var(--acc-l)] flex items-center gap-2 text-xs font-bold text-[var(--tx)] cursor-pointer text-left"
+                className="w-full min-h-[40px] px-2.5 py-2 rounded-xl hover:bg-[var(--acc-l)] flex items-center gap-2 text-xs font-semibold text-[var(--tx)] cursor-pointer text-left transition-colors"
               >
-                <Scale className="w-4 h-4 text-[var(--acc)] shrink-0" />
+                <Scale className="w-[18px] h-[18px] text-[var(--acc)] shrink-0" strokeWidth={1.5} />
                 <span>AI 比价助手</span>
               </button>
             )}
@@ -695,9 +727,9 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                   setQuickMenuOpen(false);
                   onSharePoster(pkg);
                 }}
-                className="w-full min-h-[40px] px-2.5 py-2 rounded-xl hover:bg-[var(--pri-xl)] flex items-center gap-2 text-xs font-bold text-[var(--tx)] cursor-pointer text-left"
+                className="w-full min-h-[40px] px-2.5 py-2 rounded-xl hover:bg-[var(--pri-xl)] flex items-center gap-2 text-xs font-semibold text-[var(--tx)] cursor-pointer text-left transition-colors"
               >
-                <Share2 className="w-4 h-4 text-[var(--acc)] shrink-0" />
+                <Share2 className="w-[18px] h-[18px] text-[var(--acc)] shrink-0" strokeWidth={1.5} />
                 <span>分享海报</span>
               </button>
             )}

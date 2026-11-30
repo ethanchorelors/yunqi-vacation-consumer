@@ -134,7 +134,7 @@ interface OptimizeRequestBody {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   app.post('/api/itinerary/optimize', async (req, res) => {
     const body = (req.body ?? {}) as OptimizeRequestBody;
@@ -330,7 +330,6 @@ async function startServer() {
         reviewHighlights?: string[];
         summary?: string;
       };
-      request?: string;
       hotDestinations?: Array<{
         name: string;
         region: string;
@@ -405,9 +404,6 @@ async function startServer() {
       '',
       '【用户近期浏览历史】',
       historyLines,
-      '',
-      '【用户本次明确提出的需求】',
-      body.request?.trim() || '用户没有补充具体要求，请主要参考偏好画像与浏览足迹。',
       '',
       '【用户偏好画像】',
       `- 偏好主题：${(body.preferences?.preferredThemes ?? []).join('、') || '自然慢旅'}`,
@@ -5337,6 +5333,9 @@ async function startServer() {
       persona
         ? `- 度假人格画像：${persona.title ?? ''}${persona.tag ? ` (${persona.tag})` : ''}${persona.traits?.length ? ` · 特质: ${persona.traits.join('、')}` : ''}${persona.idealTheme ? ` · 偏好主题: ${persona.idealTheme}` : ''}`
         : '',
+      persona
+        ? `- 人格化沟通与情绪加权要求：请让回复语气与 emotion 选择契合该用户的度假人格——若偏「探索/冒险/秘境/踏浪」型，语气轻快有好奇心与发现感，多倾注 enthusiastic / surprised / playful；若偏「休憩/松弛/疗愈/慢旅/隐居」型，语气柔和舒缓、不疾不徐，多倾注 warm / attentive / thoughtful；若偏「审美/文艺/旅拍」型，注重光影与在地风物细节，偏 thoughtful / warm；若偏「欢聚/亲子/仪式感」型，偏 happy / festive / playful。`
+        : '',
       weather
         ? `- 当前目的地天气：${weather.regionLabel ?? ''} ${weather.condition ?? '晴朗'}，${weather.tempMin ?? 15}°C ~ ${weather.tempMax ?? 24}°C`
         : '',
@@ -5350,7 +5349,7 @@ async function startServer() {
         .join('\n'),
       '',
       '【输出规范】',
-      '1. reply：管家回复正文。语气亲切、专业、从容、细致，有呼应感。若涉及订单或推荐，请具体报出产品名、核销码或节点名。不超过 200 字。',
+      '1. reply：管家回复正文。语气亲切、专业、从容、细致，有呼应感，并贴合用户度假人格的语调倾向。若涉及订单或推荐，请具体报出产品名、核销码或节点名。不超过 200 字。',
       '2. capability：严格从 ["recommend", "query", "action", "advice"] 中选择最核心的一项。',
       '3. capabilityLabel：中文标签，如 "智能推荐"、"实时查询"、"业务处理"、"管家建议"。',
       '4. actionCard（选填，若需用户直接在界面上一键执行操作时务必提供，否则置空）：',
@@ -5367,9 +5366,9 @@ async function startServer() {
       '5. recommendations（选填，若是推荐类场景，可返回 1-2 个匹配的套餐推荐卡片）：',
       '   - packageId、title、destination、price、badge、reason',
       '6. suggestedQuestions：严格输出 3-4 个简明灵巧的后续追问或快捷操作提示词（每项不超过 14 字）。',
-      '7. emotion：分析你当前回复句的整体情感与服务姿态倾向，严格从 ["happy", "warm", "enthusiastic", "thoughtful", "attentive", "reassuring", "festive", "surprised", "playful"] 中选择最匹配的一项：',
+      '7. emotion：分析你当前回复句的整体情感与服务姿态倾向（结合用户度假人格画像的情感权重），严格从 ["happy", "warm", "enthusiastic", "thoughtful", "attentive", "reassuring", "festive", "surprised", "playful"] 中选择最匹配的一项：',
       '   - "happy"：开心愉悦、轻松欢快、顺遂达成或表达诚挚喜悦；',
-      '   - "warm"：温情迎候、亲切问候、关怀老人儿童或饮食细节；',
+      '   - "warm"：温情迎候、亲切问候、松弛疗愈或关怀老人儿童饮食细节；',
       '   - "enthusiastic"：热情推荐、探索目的地风貌、摄影打卡或高光体验；',
       '   - "surprised"：惊喜发现、高匹配爆款解锁、独家隐藏礼遇、免费升级或意外福利；',
       '   - "playful"：调皮俏皮、幽默轻松彩蛋、私藏小众攻略或心有灵犀暗号互动；',
@@ -5798,11 +5797,703 @@ async function startServer() {
     }
   });
 
-  app.use('/api', (_req, res) => {
-    res.status(404).json({
-      error: '该服务接口尚未接入；当前原型将继续使用明确标注的本地演示数据。',
-      code: 'API_NOT_FOUND',
-    });
+  app.post('/api/butler/voice-command', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      audioBase64?: string;
+      mimeType?: string;
+      transcript?: string;
+      prosody?: {
+        durationMs?: number;
+        rmsAvg?: number;
+        rmsPeak?: number;
+        activeSpeechRatio?: number;
+        speakingRateHint?: string;
+      };
+      activeTab?: 'ai' | 'dispatch' | 'tickets';
+      activeTicketId?: string | null;
+      history?: Array<{ sender?: string; text?: string }>;
+      context?: {
+        activeOrder?: {
+          id?: string;
+          packageTitle?: string;
+          destination?: string;
+          checkInDate?: string;
+          status?: string;
+          qrPassCode?: string;
+          totalPrice?: number;
+          guests?: string;
+          steps?: Array<{
+            id?: string;
+            title?: string;
+            day?: string;
+            time?: string;
+            merchant?: string;
+            verified?: boolean;
+            code?: string;
+          }>;
+        };
+        allOrders?: Array<{
+          id?: string;
+          packageTitle?: string;
+          destination?: string;
+          status?: string;
+          checkInDate?: string;
+          verifiedCount?: number;
+          totalSteps?: number;
+        }>;
+        activeTickets?: Array<{
+          id?: string;
+          title?: string;
+          category?: string;
+          status?: string;
+          destination?: string;
+        }>;
+        travelers?: Array<{ name?: string; dietaryOrNeed?: string }>;
+        pointsBalance?: number;
+        coupons?: Array<{
+          id?: string;
+          title?: string;
+          discount?: number;
+          minSpend?: number;
+        }>;
+        vacationPersona?: {
+          title?: string;
+          tag?: string;
+          traits?: string[];
+          idealTheme?: string;
+        } | null;
+        weather?: {
+          condition?: string;
+          tempMin?: number;
+          tempMax?: number;
+          regionLabel?: string;
+        };
+        catalogPackages?: Array<{
+          id: string;
+          title: string;
+          destination: string;
+          theme: string;
+          price: number;
+          summary: string;
+        }>;
+      };
+    };
+
+    const rawAudioBase64 =
+      typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    const liveTranscript =
+      typeof body.transcript === 'string'
+        ? body.transcript.trim().slice(0, 1000)
+        : '';
+
+    if (!rawAudioBase64 && !liveTranscript) {
+      res.status(400).json({
+        error: '请提供语音音频或语音转写指令文本。',
+        code: 'EMPTY_SPEECH',
+      });
+      return;
+    }
+
+    if (rawAudioBase64.length > 6 * 1024 * 1024) {
+      res.status(400).json({
+        error: '单段语音过长，请控制在 30 秒以内重试。',
+        code: 'AUDIO_TOO_LARGE',
+      });
+      return;
+    }
+
+    const rawMime = String(body.mimeType ?? 'audio/webm').trim().toLowerCase();
+    const baseMime = rawMime.split(';')[0]?.trim() || 'audio/webm';
+    const ALLOWED_AUDIO_MIMES = new Set([
+      'audio/webm',
+      'audio/mp4',
+      'audio/mpeg',
+      'audio/mp3',
+      'audio/wav',
+      'audio/wave',
+      'audio/x-wav',
+      'audio/ogg',
+      'audio/aac',
+    ]);
+    const safeMimeType = ALLOWED_AUDIO_MIMES.has(baseMime)
+      ? baseMime
+      : 'audio/webm';
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          '未检测到有效的 GEMINI_API_KEY，请在 Settings > Secrets 面板中确认已配置 API Key。',
+        code: 'API_KEY_MISSING',
+      });
+      return;
+    }
+
+    try {
+      let recognizedTranscript = liveTranscript;
+
+      if (rawAudioBase64) {
+        const cleanBase64 = rawAudioBase64.replace(
+          /^data:audio\/[a-z0-9.+-]+;base64,/i,
+          ''
+        );
+        if (cleanBase64.length > 0) {
+          try {
+            const transcribeRes = await ai.models.generateContent({
+              model: 'gemini-3.5-transcribe',
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: safeMimeType,
+                      data: cleanBase64,
+                    },
+                  },
+                  {
+                    text: '请精准转写这段语音指令原文（简体中文或中英混合），尽量保留说话人的语气词、感叹词或停顿细节以供情绪判断；如果完全没有有效人声，只返回空内容。不要输出任何多余解释。',
+                  },
+                ],
+              },
+            });
+            const transcribed = (transcribeRes.text ?? '').trim();
+            if (transcribed && !/^(无有效人声|静音|空|none)$/i.test(transcribed)) {
+              recognizedTranscript = transcribed.slice(0, 1000);
+            }
+          } catch (transcribeErr) {
+            const tMsg =
+              transcribeErr instanceof Error
+                ? transcribeErr.message
+                : String(transcribeErr);
+            if (
+              tMsg.includes('PERMISSION_DENIED') ||
+              tMsg.includes('API_KEY_INVALID') ||
+              tMsg.includes('403')
+            ) {
+              throw transcribeErr;
+            }
+            if (!recognizedTranscript) {
+              throw transcribeErr;
+            }
+          }
+        }
+      }
+
+      if (!recognizedTranscript) {
+        res.status(400).json({
+          error: '未识别到清晰人声，请靠近麦克风重试。',
+          code: 'EMPTY_SPEECH',
+        });
+        return;
+      }
+
+      const ctx = body.context ?? {};
+      const activeOrder = ctx.activeOrder;
+      const activeTickets = Array.isArray(ctx.activeTickets)
+        ? ctx.activeTickets.slice(0, 6)
+        : [];
+      const catalog = Array.isArray(ctx.catalogPackages)
+        ? ctx.catalogPackages.slice(0, 8)
+        : [];
+      const prosody = body.prosody ?? {};
+      const durationSec =
+        typeof prosody.durationMs === 'number'
+          ? Math.max(0.2, Math.round(prosody.durationMs / 100) / 10)
+          : undefined;
+      const historyLines = (body.history ?? [])
+        .slice(-4)
+        .map((h) => `${h.sender === 'user' ? '用户' : '智能管家'}：${h.text}`)
+        .join('\n');
+
+      const promptText = [
+        '【任务目标】',
+        '你是「云栖度假」专属智能语音管家核心解析引擎。用户刚通过麦克风语音下达指令，请你同步完成两项任务：',
+        'A. 深度识别用户当前说话语气（结合语音用词、语气助词与声学韵律指标：音量能量/语速/停顿特征）；',
+        'B. 识别用户是否下达了直接控制 Butler 服务台的动作指令，若识别到明确服务控制意图则生成可自动执行的 controlCommand，并给出贴合用户语气的有温度管家回复。',
+        '',
+        `【用户语音转写原文】：「${recognizedTranscript}」`,
+        '【声学韵律特征采集】',
+        durationSec !== undefined ? `- 录音时长：${durationSec} 秒` : '',
+        typeof prosody.rmsAvg === 'number'
+          ? `- 平均音量能量 (0-1)：${prosody.rmsAvg.toFixed(3)}`
+          : '',
+        typeof prosody.rmsPeak === 'number'
+          ? `- 峰值响度 (0-1)：${prosody.rmsPeak.toFixed(3)}`
+          : '',
+        typeof prosody.activeSpeechRatio === 'number'
+          ? `- 有效发声占比 (0-1)：${prosody.activeSpeechRatio.toFixed(2)}`
+          : '',
+        prosody.speakingRateHint
+          ? `- 语速/节奏提示：${prosody.speakingRateHint}`
+          : '',
+        '',
+        '【Butler 服务台当前状态与可用上下文】',
+        `- 当前所在分页：${body.activeTab ?? 'ai'}`,
+        body.activeTicketId
+          ? `- 当前聚焦工单 ID：${body.activeTicketId}`
+          : '- 当前暂无聚焦展开工单',
+        activeOrder
+          ? `- 当前聚焦行程：${activeOrder.packageTitle}（orderId:${activeOrder.id}，目的地:${activeOrder.destination}，日期:${activeOrder.checkInDate}，状态:${activeOrder.status}，通行码:${activeOrder.qrPassCode ?? '已签发'}）`
+          : '- 当前暂无进行中行程',
+        activeOrder?.steps && activeOrder.steps.length > 0
+          ? `- 行程子项目：${activeOrder.steps
+              .map(
+                (s) =>
+                  `[stepId=${s.id}] ${s.day} ${s.time} ${s.title}(${s.merchant}) - ${s.verified ? '已核销' : '待核销'}`
+              )
+              .join('；')}`
+          : '',
+        activeTickets.length > 0
+          ? `- 进行中管家工单：${activeTickets
+              .map((t) => `[ticketId=${t.id}] ${t.title}(${t.category}/${t.status})`)
+              .join('；')}`
+          : '- 暂无进行中管家工单',
+        ctx.travelers && ctx.travelers.length > 0
+          ? `- 出行人偏好：${ctx.travelers
+              .map((t) => `${t.name}${t.dietaryOrNeed ? `(${t.dietaryOrNeed})` : ''}`)
+              .join('、')}`
+          : '',
+        ctx.vacationPersona?.title
+          ? `- 用户度假人格画像：${ctx.vacationPersona.title}${ctx.vacationPersona.tag ? ` (${ctx.vacationPersona.tag})` : ''}${ctx.vacationPersona.traits?.length ? ` · 特质: ${ctx.vacationPersona.traits.join('、')}` : ''}${ctx.vacationPersona.idealTheme ? ` · 偏好主题: ${ctx.vacationPersona.idealTheme}` : ''}`
+          : '',
+        `- 会员积分：${ctx.pointsBalance ?? 0} | 可用优惠券：${(ctx.coupons ?? []).length} 张`,
+        ctx.weather
+          ? `- 目的地天气：${ctx.weather.regionLabel ?? ''} ${ctx.weather.condition ?? ''} ${ctx.weather.tempMin ?? 14}~${ctx.weather.tempMax ?? 22}°C`
+          : '',
+        catalog.length > 0
+          ? `- 在售度假套餐：\n${catalog
+              .map(
+                (p) =>
+                  `  * packageId="${p.id}" | 《${p.title}》 | ${p.destination} | ¥${p.price}`
+              )
+              .join('\n')}`
+          : '',
+        historyLines ? `\n【近期对话上下文】\n${historyLines}` : '',
+        '',
+        '【输出字段要求】',
+        '1. toneAnalysis（用户语气 AI 识别）：',
+        '   - tone：严格从 ["calm", "happy", "excited", "urgent", "anxious", "tired", "confused", "playful", "dissatisfied"] 选一：',
+        '     * urgent: 急切催促/赶时间/马上立刻；anxious: 担心焦虑/怕错过/天气担忧；dissatisfied: 不满抱怨/质疑；',
+        '     * tired: 疲惫倦怠/想休息/辛苦；confused: 疑惑不确定/询问怎么操作；playful: 调皮玩笑/撒娇/轻松打趣；',
+        '     * excited: 兴奋期待/赞叹；happy: 开心愉悦/友好；calm: 平静从容/条理清晰。',
+        '   - toneLabel：2-4字中文语气词（如 "急切焦急"、"轻松愉悦"、"略显疲惫"、"疑惑确认"、"俏皮随和"、"沉稳从容"、"惊喜期待"、"关切担忧"、"催促不满"）。',
+        '   - confidence：整数 65-99。',
+        '   - valence：从 ["positive", "neutral", "urgent", "distressed"] 选一。',
+        '   - speechTraits：2-3个简短特征词（每词不超过6字，如 ["语速偏快", "诉求明确", "声音洪亮"]）。',
+        '   - toneSummary：1句简洁中文说明 AI 识别依据及管家安抚/响应策略（不超过 45 字）。',
+        '',
+        '2. controlCommand（语音直控 Butler 指令解析）：',
+        '   - commandType：严格从 ["dispatch_service", "verify_step", "open_qr", "open_invoice", "view_order", "view_package", "switch_tab", "open_ar_vision", "reply_ticket", "filter_capability", "chat_only"] 选一：',
+        '     * "dispatch_service": 用户明确要求预约专车接驳(shuttle)、搬运/寄存行李(luggage)、订餐/忌口安排(dining)、旅拍预约(photo)、生日布置等特殊需求(special)或人工跟进(consult) -> 务必填写 serviceCategory、serviceTitle、serviceNote、可选 scheduledTime（如 "今日 15:00"）。',
+        '     * "verify_step": 用户要求核销某项或下一项行程体验 -> 尽量匹配精确 orderId、stepId、stepTitle。',
+        '     * "open_qr": 用户要求打开/出示通行码/核销二维码 -> 填 orderId。',
+        '     * "open_invoice": 用户要求开发票/查看电子发票 -> 填 orderId。',
+        '     * "view_order": 用户要求跳转查看完整行程表 -> 填 orderId。',
+        '     * "view_package": 用户明确要求打开某具体套餐详情页 -> 填 packageId。',
+        '     * "switch_tab": 用户明确要求切换 Butler 页面 tab（如"看看工单"->"tickets"，"打开快捷派单"->"dispatch"，"回到对话"->"ai"）-> 填 targetTab。',
+        '     * "open_ar_vision": 用户要求打开 AR 实景导览/管家眼镜视角。',
+        '     * "reply_ticket": 用户要求向当前工单补充留言/改时间 -> 填 ticketReplyText。',
+        '     * "filter_capability": 用户要求筛选管家能力维度（recommend/query/action/advice）-> 填 capabilityFilter。',
+        '     * "chat_only": 纯咨询/提问/闲聊/推荐对比（无需直接变更界面或派单）。',
+        '   - controlSummary：简洁描述即将执行或已触发的控制动作（如 "直达派单：预约专车接驳"、"已触发核销：竹林私汤"、"开启 AR 空间视界"、"实时问答与语气响应"）。',
+        '',
+        '3. 管家共振回复：',
+        '   - reply：针对用户语气做共情回应并汇报控制/解答结果（不超过 180 字）。如用户急切/焦虑/不满，先安抚并给出确定结果；同时参考用户度假人格（探索型更明快跃动，休憩型更柔缓舒心，审美型更细腻诗意）。',
+        '   - capability：["recommend", "query", "action", "advice"] 之一；capabilityLabel：中文标签。',
+        '   - emotion：["happy", "warm", "enthusiastic", "thoughtful", "attentive", "reassuring", "festive", "surprised", "playful"] 之一（结合用户度假人格与当下语气偏好）；emotionLabel：2-4字标签。',
+        '   - actionCard（可选，建议随指令附带卡片供二次确认或跳转）与 recommendations（可选，最多2个）与 suggestedQuestions（3条后续语音或快捷指令建议，每条<=12字）。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const response = await generateWithFallback(ai, {
+        contents: promptText,
+        systemInstruction:
+          '你是云栖度假声控智能管家与情感计算引擎。精准理解用户语音控制意图与说话语气，只返回严格符合 JSON schema 的简体中文结果。',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            toneAnalysis: {
+              type: Type.OBJECT,
+              properties: {
+                tone: { type: Type.STRING },
+                toneLabel: { type: Type.STRING },
+                confidence: { type: Type.NUMBER },
+                valence: { type: Type.STRING },
+                speechTraits: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                toneSummary: { type: Type.STRING },
+              },
+              required: [
+                'tone',
+                'toneLabel',
+                'confidence',
+                'valence',
+                'speechTraits',
+                'toneSummary',
+              ],
+            },
+            controlCommand: {
+              type: Type.OBJECT,
+              properties: {
+                commandType: { type: Type.STRING },
+                controlSummary: { type: Type.STRING },
+                targetTab: { type: Type.STRING },
+                capabilityFilter: { type: Type.STRING },
+                orderId: { type: Type.STRING },
+                stepId: { type: Type.STRING },
+                stepTitle: { type: Type.STRING },
+                packageId: { type: Type.STRING },
+                serviceCategory: { type: Type.STRING },
+                serviceTitle: { type: Type.STRING },
+                serviceNote: { type: Type.STRING },
+                scheduledTime: { type: Type.STRING },
+                ticketReplyText: { type: Type.STRING },
+              },
+              required: ['commandType', 'controlSummary'],
+            },
+            reply: { type: Type.STRING },
+            capability: { type: Type.STRING },
+            capabilityLabel: { type: Type.STRING },
+            emotion: { type: Type.STRING },
+            emotionLabel: { type: Type.STRING },
+            actionCard: {
+              type: Type.OBJECT,
+              properties: {
+                type: { type: Type.STRING },
+                title: { type: Type.STRING },
+                description: { type: Type.STRING },
+                actionLabel: { type: Type.STRING },
+                orderId: { type: Type.STRING },
+                stepId: { type: Type.STRING },
+                stepTitle: { type: Type.STRING },
+                packageId: { type: Type.STRING },
+                serviceCategory: { type: Type.STRING },
+                serviceNote: { type: Type.STRING },
+              },
+            },
+            recommendations: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  packageId: { type: Type.STRING },
+                  title: { type: Type.STRING },
+                  destination: { type: Type.STRING },
+                  price: { type: Type.NUMBER },
+                  badge: { type: Type.STRING },
+                  reason: { type: Type.STRING },
+                },
+                required: ['title', 'destination', 'badge', 'reason'],
+              },
+            },
+            suggestedQuestions: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+          },
+          required: [
+            'toneAnalysis',
+            'controlCommand',
+            'reply',
+            'capability',
+            'capabilityLabel',
+            'emotion',
+            'emotionLabel',
+            'suggestedQuestions',
+          ],
+        },
+      });
+
+      const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+        toneAnalysis?: {
+          tone?: string;
+          toneLabel?: string;
+          confidence?: number;
+          valence?: string;
+          speechTraits?: string[];
+          toneSummary?: string;
+        };
+        controlCommand?: {
+          commandType?: string;
+          controlSummary?: string;
+          targetTab?: string;
+          capabilityFilter?: string;
+          orderId?: string;
+          stepId?: string;
+          stepTitle?: string;
+          packageId?: string;
+          serviceCategory?: string;
+          serviceTitle?: string;
+          serviceNote?: string;
+          scheduledTime?: string;
+          ticketReplyText?: string;
+        };
+        reply?: string;
+        capability?: string;
+        capabilityLabel?: string;
+        emotion?: string;
+        emotionLabel?: string;
+        actionCard?: {
+          type?: string;
+          title?: string;
+          description?: string;
+          actionLabel?: string;
+          orderId?: string;
+          stepId?: string;
+          stepTitle?: string;
+          packageId?: string;
+          serviceCategory?: string;
+          serviceNote?: string;
+        };
+        recommendations?: Array<{
+          packageId?: string;
+          title?: string;
+          destination?: string;
+          price?: number;
+          badge?: string;
+          reason?: string;
+        }>;
+        suggestedQuestions?: string[];
+      };
+
+      const ALLOWED_USER_TONES = [
+        'calm',
+        'happy',
+        'excited',
+        'urgent',
+        'anxious',
+        'tired',
+        'confused',
+        'playful',
+        'dissatisfied',
+      ] as const;
+      type SafeUserTone = (typeof ALLOWED_USER_TONES)[number];
+      const safeTone: SafeUserTone = (
+        ALLOWED_USER_TONES as readonly string[]
+      ).includes(String(parsed.toneAnalysis?.tone ?? ''))
+        ? (parsed.toneAnalysis?.tone as SafeUserTone)
+        : 'calm';
+
+      const TONE_DEFAULT_LABELS: Record<SafeUserTone, string> = {
+        calm: '沉稳从容',
+        happy: '轻松愉悦',
+        excited: '惊喜期待',
+        urgent: '急切催促',
+        anxious: '关切担忧',
+        tired: '略显疲惫',
+        confused: '疑惑确认',
+        playful: '俏皮随和',
+        dissatisfied: '不满催促',
+      };
+
+      const ALLOWED_VALENCE = [
+        'positive',
+        'neutral',
+        'urgent',
+        'distressed',
+      ] as const;
+      type SafeValence = (typeof ALLOWED_VALENCE)[number];
+      const safeValence: SafeValence = (
+        ALLOWED_VALENCE as readonly string[]
+      ).includes(String(parsed.toneAnalysis?.valence ?? ''))
+        ? (parsed.toneAnalysis?.valence as SafeValence)
+        : safeTone === 'urgent'
+        ? 'urgent'
+        : safeTone === 'anxious' || safeTone === 'dissatisfied' || safeTone === 'tired'
+        ? 'distressed'
+        : safeTone === 'happy' || safeTone === 'excited' || safeTone === 'playful'
+        ? 'positive'
+        : 'neutral';
+
+      const rawConf = Number(parsed.toneAnalysis?.confidence);
+      const safeConfidence = Number.isFinite(rawConf)
+        ? Math.max(60, Math.min(99, Math.round(rawConf)))
+        : 86;
+
+      const ALLOWED_COMMANDS = [
+        'dispatch_service',
+        'verify_step',
+        'open_qr',
+        'open_invoice',
+        'view_order',
+        'view_package',
+        'switch_tab',
+        'open_ar_vision',
+        'reply_ticket',
+        'filter_capability',
+        'chat_only',
+      ] as const;
+      type SafeCmdType = (typeof ALLOWED_COMMANDS)[number];
+      const safeCmdType: SafeCmdType = (
+        ALLOWED_COMMANDS as readonly string[]
+      ).includes(String(parsed.controlCommand?.commandType ?? ''))
+        ? (parsed.controlCommand?.commandType as SafeCmdType)
+        : 'chat_only';
+
+      const ALLOWED_CATS = [
+        'shuttle',
+        'luggage',
+        'dining',
+        'photo',
+        'special',
+        'consult',
+      ] as const;
+      const safeCategory = (ALLOWED_CATS as readonly string[]).includes(
+        String(parsed.controlCommand?.serviceCategory ?? '')
+      )
+        ? parsed.controlCommand?.serviceCategory
+        : undefined;
+
+      const safeCap =
+        parsed.capability === 'recommend' ||
+        parsed.capability === 'query' ||
+        parsed.capability === 'action' ||
+        parsed.capability === 'advice'
+          ? parsed.capability
+          : safeCmdType === 'chat_only'
+          ? 'advice'
+          : 'action';
+
+      const safeCapLabel =
+        parsed.capabilityLabel ||
+        (safeCap === 'recommend'
+          ? '智能推荐'
+          : safeCap === 'query'
+          ? '实时查询'
+          : safeCap === 'action'
+          ? '声控直办'
+          : '管家建议');
+
+      const allowedEmotions = [
+        'happy',
+        'warm',
+        'enthusiastic',
+        'thoughtful',
+        'attentive',
+        'reassuring',
+        'festive',
+        'surprised',
+        'playful',
+      ] as const;
+      type ButlerEmotion = (typeof allowedEmotions)[number];
+      const safeEmotion: ButlerEmotion = (
+        allowedEmotions as readonly string[]
+      ).includes(String(parsed.emotion ?? ''))
+        ? (parsed.emotion as ButlerEmotion)
+        : safeValence === 'urgent' || safeValence === 'distressed'
+        ? 'reassuring'
+        : safeTone === 'playful'
+        ? 'playful'
+        : 'warm';
+
+      const actionCard =
+        parsed.actionCard &&
+        parsed.actionCard.type &&
+        parsed.actionCard.title &&
+        parsed.actionCard.actionLabel
+          ? {
+              type: parsed.actionCard.type,
+              title: parsed.actionCard.title,
+              description: parsed.actionCard.description || '',
+              actionLabel: parsed.actionCard.actionLabel,
+              orderId: parsed.actionCard.orderId,
+              stepId: parsed.actionCard.stepId,
+              stepTitle: parsed.actionCard.stepTitle,
+              packageId: parsed.actionCard.packageId,
+              serviceCategory: parsed.actionCard.serviceCategory,
+              serviceNote: parsed.actionCard.serviceNote,
+            }
+          : undefined;
+
+      res.json({
+        transcript: recognizedTranscript,
+        toneAnalysis: {
+          tone: safeTone,
+          toneLabel:
+            parsed.toneAnalysis?.toneLabel?.trim().slice(0, 8) ||
+            TONE_DEFAULT_LABELS[safeTone],
+          confidence: safeConfidence,
+          valence: safeValence,
+          speechTraits: Array.isArray(parsed.toneAnalysis?.speechTraits)
+            ? parsed.toneAnalysis.speechTraits.slice(0, 3).map(String)
+            : ['人声清晰', '意图明确'],
+          toneSummary:
+            parsed.toneAnalysis?.toneSummary?.trim() ||
+            `AI 识别您当前语气偏向「${TONE_DEFAULT_LABELS[safeTone]}」，已匹配对应管家服务节奏。`,
+        },
+        controlCommand: {
+          commandType: safeCmdType,
+          controlSummary:
+            parsed.controlCommand?.controlSummary?.trim() ||
+            '智能语音应答与管家护航',
+          targetTab:
+            parsed.controlCommand?.targetTab === 'ai' ||
+            parsed.controlCommand?.targetTab === 'dispatch' ||
+            parsed.controlCommand?.targetTab === 'tickets'
+              ? parsed.controlCommand.targetTab
+              : undefined,
+          capabilityFilter:
+            parsed.controlCommand?.capabilityFilter === 'all' ||
+            parsed.controlCommand?.capabilityFilter === 'recommend' ||
+            parsed.controlCommand?.capabilityFilter === 'query' ||
+            parsed.controlCommand?.capabilityFilter === 'action' ||
+            parsed.controlCommand?.capabilityFilter === 'advice'
+              ? parsed.controlCommand.capabilityFilter
+              : undefined,
+          orderId: parsed.controlCommand?.orderId,
+          stepId: parsed.controlCommand?.stepId,
+          stepTitle: parsed.controlCommand?.stepTitle,
+          packageId: parsed.controlCommand?.packageId,
+          serviceCategory: safeCategory,
+          serviceTitle: parsed.controlCommand?.serviceTitle,
+          serviceNote: parsed.controlCommand?.serviceNote,
+          scheduledTime: parsed.controlCommand?.scheduledTime,
+          ticketReplyText: parsed.controlCommand?.ticketReplyText,
+        },
+        reply:
+          parsed.reply?.trim() ||
+          '已收到您的语音指令，我已同步为您核对行程并妥善安排。',
+        capability: safeCap,
+        capabilityLabel: safeCapLabel,
+        emotion: safeEmotion,
+        emotionLabel: parsed.emotionLabel?.trim().slice(0, 8) || '专业护航',
+        actionCard,
+        recommendations: Array.isArray(parsed.recommendations)
+          ? parsed.recommendations.filter((r) => r && r.title).slice(0, 2)
+          : [],
+        suggestedQuestions:
+          Array.isArray(parsed.suggestedQuestions) &&
+          parsed.suggestedQuestions.length > 0
+            ? parsed.suggestedQuestions.slice(0, 3).map(String)
+            : ['出示我的核销码', '预约专车接驳', '查看进行中工单'],
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (
+        message.includes('PERMISSION_DENIED') ||
+        message.includes('API_KEY_INVALID') ||
+        message.includes('403')
+      ) {
+        res.status(403).json({
+          error:
+            'Gemini API 授权校验未通过，请前往 Settings > Secrets 面板检查您的 API Key 配置。',
+          code: 'AUTH_ERROR',
+        });
+        return;
+      }
+      if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
+        res.status(429).json({
+          error: '语音识别与管家解析请求过于频繁，请稍后再试。',
+          code: 'QUOTA_EXCEEDED',
+        });
+        return;
+      }
+      res.status(500).json({
+        error: `语音指令识别失败：${message}`,
+      });
+    }
   });
 
   if (!isProd) {

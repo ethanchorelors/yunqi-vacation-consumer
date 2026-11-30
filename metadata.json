@@ -1,6 +1,6 @@
 {
   "name": "云栖度假 · 产品级主题发现平台",
   "description": "云栖度假一价全包度假发现平台：中性骨架与产品级预设主题混排系统，涵盖目的地探索、行程一码核销与企业团建定制。",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

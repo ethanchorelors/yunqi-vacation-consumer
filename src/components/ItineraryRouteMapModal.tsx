@@ -93,7 +93,7 @@ export const ItineraryRouteMapModal: React.FC<ItineraryRouteMapModalProps> = ({
       return;
     }
     if (!isOnline) {
-      setGuideError('当前处于离线状态，联网后可调用 Gemini 生成行程优化路线导览。');
+      setGuideError('当前处于离线状态，联网后可智能生成行程优化路线导览。');
       return;
     }
 
@@ -341,7 +341,7 @@ export const ItineraryRouteMapModal: React.FC<ItineraryRouteMapModalProps> = ({
             {guideLoading && (
               <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs font-bold text-[var(--pri-d)]">
                 <Loader2 className="w-6 h-6 animate-spin" />
-                <span>Gemini 正在分析合作点地理坐标与顺路路径...</span>
+                <span>正在分析合作点地理坐标与顺路路径...</span>
               </div>
             )}
 

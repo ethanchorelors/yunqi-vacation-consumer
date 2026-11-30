@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -12,28 +12,22 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Cloud,
   Flame,
-  Heart,
-  Music,
-  Music2,
   RefreshCw,
-  Search,
   Rocket,
   Sparkles,
-  Star,
   WifiOff,
   X,
   Zap,
 } from 'lucide-react';
 import { animate, AnimatePresence, motion, MotionConfig, type PanInfo, useMotionValue } from 'motion/react';
-import { AiDiscoveryPlannerModal, AiDiscoveryPlanResponse } from './components/AiDiscoveryPlannerModal';
+import type { AiDiscoveryPlanResponse } from './components/AiDiscoveryPlannerModal';
 import { BookmarkFlyItem, BookmarkFlyOverlay } from './components/BookmarkFlyOverlay';
 import {
   ButlerServiceModal,
   ButlerStatusPreviewBubble,
   ButlerStatusPreviewItem,
-  resolveButlerStatusPreview,
+  resolveButlerStatusPreviewCandidates,
 } from './components/ButlerServiceModal';
 import {
   ButlerReactionFaceSvg,
@@ -41,43 +35,106 @@ import {
 } from './components/ButlerReactionSvgLibrary';
 import {
   BUTLER_REACTION_CONFIGS,
-  ButlerReactionConfig,
   ButlerReactionKind,
+  getButlerReactionConfig,
 } from './data/butlerReactionConfig';
-import { CheckoutPayModal } from './components/CheckoutPayModal';
-import { PaymentSuccessFlipModal } from './components/PaymentSuccessFlipModal';
 import {
   ContentSkeleton,
   GlobalSkeletonOverlay,
   GlobalSkeletonVariant,
 } from './components/ContentSkeleton';
-import { DiscoverRefreshView as DiscoverView } from './components/DiscoverRefreshView';
-import { InspirationView } from './components/InspirationView';
-import { InvoiceModal } from './components/InvoiceModal';
-import { ItineraryView } from './components/ItineraryView';
-import { NotificationCenterModal } from './components/NotificationCenterModal';
-import { ProductDetailModal } from './components/ProductDetailModal';
-import { ProductPosterModal } from './components/ProductPosterModal';
-import { ProfileView } from './components/ProfileView';
-import { QrPassModal } from './components/QrPassModal';
-import { RefundModal } from './components/RefundModal';
-import { SearchFilterModal } from './components/SearchFilterModal';
-import { SettingsModal } from './components/SettingsModal';
-import { AppThemeSetting } from './components/ThemePreviewCarousel';
-import { StoryComposerModal, StoryDetailModal } from './components/StoryModal';
+import type { AppThemeSetting } from './components/ThemePreviewCarousel';
 import { TopBar } from './components/TopBar';
-import { TravelersModal } from './components/TravelersModal';
 import { MotionSheet } from './components/MotionPrimitives';
-import { APPLE_EASE, APPLE_SPRING_SNAPPY } from './utils/motionPrimitives';
+
+const AiDiscoveryPlannerModal = lazy(() =>
+  import('./components/AiDiscoveryPlannerModal').then((m) => ({
+    default: m.AiDiscoveryPlannerModal,
+  }))
+);
+const CheckoutPayModal = lazy(() =>
+  import('./components/CheckoutPayModal').then((m) => ({
+    default: m.CheckoutPayModal,
+  }))
+);
+const PaymentSuccessFlipModal = lazy(() =>
+  import('./components/PaymentSuccessFlipModal').then((m) => ({
+    default: m.PaymentSuccessFlipModal,
+  }))
+);
+const InvoiceModal = lazy(() =>
+  import('./components/InvoiceModal').then((m) => ({
+    default: m.InvoiceModal,
+  }))
+);
+const NotificationCenterModal = lazy(() =>
+  import('./components/NotificationCenterModal').then((m) => ({
+    default: m.NotificationCenterModal,
+  }))
+);
+const PosterShareModal = lazy(() =>
+  import('./components/PosterShareModal').then((m) => ({
+    default: m.PosterShareModal,
+  }))
+);
+const ProductDetailModal = lazy(() =>
+  import('./components/ProductDetailModal').then((m) => ({
+    default: m.ProductDetailModal,
+  }))
+);
+const QrPassModal = lazy(() =>
+  import('./components/QrPassModal').then((m) => ({
+    default: m.QrPassModal,
+  }))
+);
+const RefundModal = lazy(() =>
+  import('./components/RefundModal').then((m) => ({
+    default: m.RefundModal,
+  }))
+);
+const SearchFilterModal = lazy(() =>
+  import('./components/SearchFilterModal').then((m) => ({
+    default: m.SearchFilterModal,
+  }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({
+    default: m.SettingsModal,
+  }))
+);
+const StoryComposerModal = lazy(() =>
+  import('./components/StoryModal').then((m) => ({
+    default: m.StoryComposerModal,
+  }))
+);
+const StoryDetailModal = lazy(() =>
+  import('./components/StoryModal').then((m) => ({
+    default: m.StoryDetailModal,
+  }))
+);
+const TravelersModal = lazy(() =>
+  import('./components/TravelersModal').then((m) => ({
+    default: m.TravelersModal,
+  }))
+);
+import {
+  APPLE_EASE,
+  APPLE_SPRING_BOUNCY,
+  APPLE_SPRING_SNAPPY,
+} from './utils/motionPrimitives';
+import {
+  applyRubberBandDrag,
+  startBouncyThrowSimulation,
+  triggerSquashImpulse,
+} from './utils/bouncyPhysics';
 import type { VacationPersonaResult } from './components/VacationPersonalityModule';
-import { AiProductPosterSpec } from './utils/generateProductPoster';
+import { AiProductPosterSpec } from './utils/posterEngine';
 import {
   detectStatutoryHoliday,
   detectUpcomingStatutoryHoliday,
 } from './utils/holidayAtmosphere';
 import {
   calculateOrderRefundQuote,
-  computeCheckoutPricing,
   CheckoutPricingResult,
   INITIAL_POINTS_BALANCE,
 } from './utils/priceEngine';
@@ -104,8 +161,6 @@ import {
 } from './data/butlerData';
 import {
   CLAIMABLE_PROMO_CATALOG,
-  calculateCouponDiscount,
-  findBestAvailableCoupon,
   getCouponExpiryInfo,
   loadInitialCoupons,
   saveCoupons,
@@ -119,6 +174,29 @@ import {
   saveNotifications,
   saveTravelers,
 } from './data/w2AccountData';
+import {
+  PackageReviewItem,
+  syncBookingsReviewsSnapshot,
+  syncCloudPackageReviewsSnapshot,
+} from './data/packageReviewsData';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  auth,
+  signInWithGooglePopup,
+  signOutUser,
+} from './firebase';
+import {
+  ensureCloudUserDocuments,
+  publishPublicPackageReviewToCloud,
+  subscribePublicPackageReviews,
+  subscribeUserAccountSnapshots,
+  syncBookingsDeltaToCloud,
+  syncButlerRequestsDeltaToCloud,
+  syncInvoiceTitlesDeltaToCloud,
+  syncPrivatePersonaToCloud,
+  syncTravelersDeltaToCloud,
+  syncUserProfileToCloud,
+} from './utils/firestoreSync';
 import {
   INITIAL_BOOKINGS,
   INITIAL_STORIES,
@@ -170,22 +248,27 @@ import {
   triggerHapticFeedback,
 } from './utils/haptics';
 import { BookingOrderLifecycle } from './utils/bookingOrderLifecycle';
-import { saveLocalOrderReviewDraft } from './utils/localOrderReviewDrafts';
-import {
-  appendDemoPaymentAttempt,
-  DEMO_PAYMENT_ATTEMPTS_STORAGE_KEY,
-  DemoPaymentAttempt,
-  getUnresolvedDemoPaymentAttempt,
-  parseDemoPaymentAttempts,
-  updateDemoPaymentAttempt,
-} from './utils/demoPaymentAttempts';
+import { isOrderCompleted } from './utils/itineraryHelpers';
 import {
   fetchDestinationForecast,
   weatherForecastCache,
 } from './utils/weatherForecast';
+import { isStaticDemo } from './utils/staticDemo';
+
+const DiscoverView = lazy(() =>
+  import('./components/DiscoverView').then((m) => ({ default: m.DiscoverView }))
+);
+const InspirationView = lazy(() =>
+  import('./components/InspirationView').then((m) => ({ default: m.InspirationView }))
+);
+const ItineraryView = lazy(() =>
+  import('./components/ItineraryView').then((m) => ({ default: m.ItineraryView }))
+);
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
 
 const BOOKINGS_STORAGE_KEY = 'yunqi_collab_bookings_v1';
-const BOOKINGS_CACHE_META_KEY = 'yunqi_bookings_cache_meta_v1';
 const COLLAB_CHANNEL_NAME = 'yunqi-itinerary-collab';
 const COLLAB_COMPANION_NAME_SESSION_KEY = 'yunqi_collab_companion_name_v1';
 const COLLAB_LAST_VERIFY_STORAGE_KEY = 'yunqi_collab_last_verify_v1';
@@ -198,6 +281,7 @@ const PERSONA_STORAGE_KEY = 'yunqi_vacation_persona_v1';
 const POINTS_BALANCE_STORAGE_KEY = 'yunqi_points_balance_v1';
 const BUTLER_EDGE_DOCKED_STORAGE_KEY = 'yunqi_butler_edge_docked_v1';
 const BUTLER_FLOATING_POS_STORAGE_KEY = 'yunqi_butler_floating_pos_v1';
+const BUTLER_IDLE_STANDBY_MS = 10 * 60 * 1000;
 
 interface ButlerFloatingPos {
   side: 'left' | 'right';
@@ -205,50 +289,104 @@ interface ButlerFloatingPos {
 }
 
 function loadInitialButlerPos(): ButlerFloatingPos {
-  if (typeof window === 'undefined') return { side: 'right', yRatio: 1 };
+  if (typeof window === 'undefined') return { side: 'right', yRatio: 0.92 };
   try {
     const raw = window.localStorage.getItem(BUTLER_FLOATING_POS_STORAGE_KEY);
-    if (!raw) return { side: 'right', yRatio: 1 };
+    if (!raw) return { side: 'right', yRatio: 0.92 };
     const parsed = JSON.parse(raw) as Partial<ButlerFloatingPos>;
     const side = parsed.side === 'left' ? 'left' : 'right';
     const yRatio =
       typeof parsed.yRatio === 'number' && Number.isFinite(parsed.yRatio)
         ? Math.max(0, Math.min(1, parsed.yRatio))
-        : 1;
+        : 0.92;
     return { side, yRatio };
   } catch {
-    return { side: 'right', yRatio: 1 };
+    return { side: 'right', yRatio: 0.92 };
   }
 }
 
-function getButlerVerticalBounds() {
+interface ButlerContainerBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  width: number;
+}
+
+function getButlerViewportWidth() {
+  if (typeof document !== 'undefined' && document.documentElement?.clientWidth) {
+    return document.documentElement.clientWidth;
+  }
+  return typeof window !== 'undefined' ? window.innerWidth : 390;
+}
+
+function getButlerParentBounds(
+  containerEl?: HTMLElement | null
+): ButlerContainerBounds {
+  const vw = getButlerViewportWidth();
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 760;
+  const rect = containerEl?.getBoundingClientRect();
+  if (!rect || rect.width <= 0) {
+    return { left: 0, right: vw, top: 0, bottom: vh, width: vw };
+  }
+  const left = Math.max(0, Math.round(rect.left));
+  const right = Math.min(vw, Math.round(rect.right));
+  const safeRight = right > left + 120 ? right : vw;
+  const top = Math.max(0, Math.round(rect.top));
+  const bottom = Math.min(vh, Math.round(rect.bottom));
+  return {
+    left,
+    right: safeRight,
+    top,
+    bottom: bottom > top + 180 ? bottom : vh,
+    width: safeRight - left,
+  };
+}
+
+function getButlerVerticalBounds(
+  hasBottomProgressBar = false,
+  containerEl?: HTMLElement | null
+) {
   if (typeof window === 'undefined') return { minY: 72, maxY: 640 };
-  const vh = window.innerHeight;
-  const minY = 72;
-  const maxY = Math.max(minY, vh - 124);
+  const parent = getButlerParentBounds(containerEl);
+  const minY = Math.max(72, parent.top + 12);
+  const bottomClearance = hasBottomProgressBar ? 196 : 124;
+  const maxY = Math.max(minY, parent.bottom - bottomClearance);
   return { minY, maxY };
 }
 
 function computeButlerSnappedCoords(
   side: 'left' | 'right',
   yRatio: number,
-  docked: boolean
+  docked: boolean,
+  hasBottomProgressBar = false,
+  containerEl?: HTMLElement | null
 ) {
   if (typeof window === 'undefined') return { x: 320, y: 560 };
-  const vw = window.innerWidth;
-  const { minY, maxY } = getButlerVerticalBounds();
+  const parent = getButlerParentBounds(containerEl);
+  const { minY, maxY } = getButlerVerticalBounds(
+    hasBottomProgressBar,
+    containerEl
+  );
   const clampedRatio = Math.max(0, Math.min(1, yRatio));
   const y = Math.round(minY + clampedRatio * (maxY - minY));
   if (docked) {
+    const dockWidth = 44;
     return {
-      x: side === 'left' ? 0 : Math.max(0, vw - 38),
+      x:
+        side === 'left'
+          ? parent.left
+          : Math.max(parent.left, parent.right - dockWidth),
       y,
     };
   }
   const inset = 16;
   const orbWidth = 48;
   return {
-    x: side === 'left' ? inset : Math.max(inset, vw - orbWidth - inset),
+    x:
+      side === 'left'
+        ? parent.left + inset
+        : Math.max(parent.left + inset, parent.right - orbWidth - inset),
     y,
   };
 }
@@ -277,18 +415,29 @@ function loadInitialPersonaState(): VacationPersonaResult | null {
   }
 }
 
-function normalizeDemoOrder(order: BookingOrder): BookingOrder {
-  return BookingOrderLifecycle.normalize({ ...order, isDemoOrder: true });
+const REVIEW_REWARDED_PKGS_STORAGE_KEY = 'yunqi_review_rewarded_pkgs_v1';
+
+function loadInitialRewardedReviewPackages(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(REVIEW_REWARDED_PKGS_STORAGE_KEY);
+    const list = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(list)
+      ? list.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 function loadInitialBookings(): BookingOrder[] {
   if (typeof window === 'undefined') {
-    return INITIAL_BOOKINGS.map(normalizeDemoOrder);
+    return INITIAL_BOOKINGS.map((o) => BookingOrderLifecycle.normalize(o));
   }
   try {
     const raw = window.localStorage.getItem(BOOKINGS_STORAGE_KEY);
     if (!raw) {
-      return INITIAL_BOOKINGS.map(normalizeDemoOrder);
+      return INITIAL_BOOKINGS.map((o) => BookingOrderLifecycle.normalize(o));
     }
     const parsed = JSON.parse(raw) as BookingOrder[];
     if (!Array.isArray(parsed) || parsed.length === 0) {
@@ -297,43 +446,47 @@ function loadInitialBookings(): BookingOrder[] {
     // 确保预置示例订单存在（保留本地协同变更优先）并统一同步显式生命周期状态机
     const existingIds = new Set(parsed.map((o) => o.id));
     const missingDefaults = INITIAL_BOOKINGS.filter((o) => !existingIds.has(o.id));
-    return [...parsed, ...missingDefaults].map(normalizeDemoOrder);
-  } catch {
-    return INITIAL_BOOKINGS.map(normalizeDemoOrder);
-  }
-}
-
-function loadInitialBookingCacheSavedAt(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(BOOKINGS_CACHE_META_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { savedAt?: unknown };
-    return typeof parsed.savedAt === 'string' ? parsed.savedAt : null;
-  } catch {
-    return null;
-  }
-}
-
-function loadInitialDemoPaymentAttempts(): DemoPaymentAttempt[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    return parseDemoPaymentAttempts(
-      window.localStorage.getItem(DEMO_PAYMENT_ATTEMPTS_STORAGE_KEY)
+    return [...parsed, ...missingDefaults].map((o) =>
+      BookingOrderLifecycle.normalize(o)
     );
   } catch {
-    return [];
+    return INITIAL_BOOKINGS.map((o) => BookingOrderLifecycle.normalize(o));
   }
-}
-
-function formatBookingCacheTimestamp(savedAt: string | null): string {
-  if (!savedAt) return '本机尚无订单快照时间记录';
-  const date = new Date(savedAt);
-  if (Number.isNaN(date.getTime())) return '订单快照时间无法识别';
-  return date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 const TAB_ORDER: TabId[] = ['discover', 'inspiration', 'itinerary', 'profile'];
+
+function TabViewLoadingFallback({ activeTab }: { activeTab: TabId }) {
+  const [timedOutTab, setTimedOutTab] = useState<TabId | null>(null);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setTimedOutTab(activeTab), 8_000);
+    return () => window.clearTimeout(timeout);
+  }, [activeTab]);
+
+  if (timedOutTab !== activeTab) {
+    return <ContentSkeleton activeTab={activeTab} />;
+  }
+
+  return (
+    <div
+      role="alert"
+      className="mx-auto my-10 max-w-xl rounded-3xl border border-[var(--line)] bg-[var(--card)] p-5 text-center shadow-sm"
+    >
+      <p className="text-sm font-extrabold text-[var(--tx)]">页面加载超时</p>
+      <p className="mt-2 text-xs leading-relaxed text-[var(--tx2)]">
+        这一页的本地演示模块暂未就绪。当前演示不连接交易或云端 API；可刷新后重试。
+      </p>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="mt-4 min-h-[40px] rounded-full bg-[var(--pri-d)] px-5 text-xs font-extrabold text-white"
+      >
+        重新加载页面
+      </button>
+    </div>
+  );
+}
 
 const pageVariants = {
   enter: (dir: number) => ({
@@ -390,15 +543,24 @@ function parseTimeToMinutes(timeStr: string): number | null {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-export {
-  BUTLER_REACTION_CONFIGS,
-  type ButlerReactionConfig,
-  type ButlerReactionKind,
-};
-
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('discover');
+  const activeTabRef = useRef<TabId>('discover');
+  activeTabRef.current = activeTab;
   const prevTabRef = useRef<TabId>('discover');
+  const tabScrollPositionsRef = useRef<Record<TabId, number>>({
+    discover: 0,
+    inspiration: 0,
+    itinerary: 0,
+    profile: 0,
+  });
+  const pendingTabScrollRestoreRef = useRef<TabId | null>(null);
+  const prepareTabScrollRestore = (nextTab: TabId) => {
+    const currentTab = activeTabRef.current;
+    if (currentTab === nextTab) return;
+    tabScrollPositionsRef.current[currentTab] = Math.max(0, window.scrollY);
+    pendingTabScrollRestoreRef.current = nextTab;
+  };
   const [tabDirection, setTabDirection] = useState(1);
   const [enterpriseOpenTrigger, setEnterpriseOpenTrigger] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -419,22 +581,35 @@ export default function App() {
   const rocketChargeStartRef = useRef<{ x: number; y: number } | null>(null);
   const rocketSuppressClickRef = useRef(false);
   const rocketStopChargeAudioRef = useRef<(() => void) | null>(null);
-  const [activeButlerReaction, setActiveButlerReaction] = useState<{
-    kind: ButlerReactionKind;
-    nonce: number;
-  } | null>(null);
-  const [isButlerHolding, setIsButlerHolding] = useState(false);
-  const [butlerHoldingProgress, setButlerHoldingProgress] = useState(0);
-  const butlerReactionIndexRef = useRef(0);
-  const butlerHoldingTimerRef = useRef<number | null>(null);
-  const butlerProgressIntervalRef = useRef<number | null>(null);
-  const butlerReactionClearTimerRef = useRef<number | null>(null);
-  const butlerPointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const butlerSuppressClickRef = useRef(false);
   const [butlerFloatingPos, setButlerFloatingPos] = useState<ButlerFloatingPos>(
     loadInitialButlerPos
   );
   const [isButlerDragging, setIsButlerDragging] = useState(false);
+  const [isButlerHolding, setIsButlerHolding] = useState(false);
+  const [floatingButlerReaction, setFloatingButlerReaction] = useState<{
+    kind: ButlerReactionKind;
+    nonce: number;
+    escalated?: boolean;
+  } | null>(null);
+  const butlerHoldTimerRef = useRef<number | null>(null);
+  const butlerReactionClearTimerRef = useRef<number | null>(null);
+  const butlerReactionIndexRef = useRef(0);
+  const butlerLastReactionKindRef = useRef<ButlerReactionKind | null>(null);
+  const cancelButlerPhysicsRef = useRef<(() => void) | null>(null);
+  const [isButlerStandby, setIsButlerStandby] = useState(false);
+  const butlerIdleTimerRef = useRef<number | null>(null);
+  const butlerLastInteractionAtRef = useRef<number>(Date.now());
+  const wakeButlerFromStandbyRef = useRef<() => void>(() => {});
+
+  const clearButlerHoldTimers = () => {
+    if (butlerHoldTimerRef.current !== null) {
+      window.clearTimeout(butlerHoldTimerRef.current);
+      butlerHoldTimerRef.current = null;
+    }
+    setIsButlerHolding(false);
+  };
+
   const initialButlerCoords = useMemo(
     () =>
       computeButlerSnappedCoords(
@@ -448,6 +623,13 @@ export default function App() {
   );
   const butlerPosX = useMotionValue(initialButlerCoords.x);
   const butlerPosY = useMotionValue(initialButlerCoords.y);
+  const butlerScaleX = useMotionValue(1);
+  const butlerScaleY = useMotionValue(1);
+  const butlerBubbleOffsetX = useMotionValue(0);
+  const butlerBubbleOffsetY = useMotionValue(0);
+  const butlerParentContainerRef = useRef<HTMLDivElement | null>(null);
+  const butlerReactionBubbleRef = useRef<HTMLDivElement | null>(null);
+  const hasBottomButlerBarRef = useRef(false);
   const butlerDragSessionRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -456,89 +638,20 @@ export default function App() {
     startPosY: number;
     dragging: boolean;
     lastClientX: number;
+    lastClientY: number;
+    latestClientX: number;
+    latestClientY: number;
     lastTime: number;
     vx: number;
+    vy: number;
+    rafPending: number | null;
+    parentLeft: number;
+    parentRight: number;
+    minY: number;
+    maxY: number;
+    minDragX: number;
+    maxDragX: number;
   } | null>(null);
-
-  const clearButlerLongPress = () => {
-    setIsButlerHolding(false);
-    setButlerHoldingProgress(0);
-    if (butlerProgressIntervalRef.current !== null) {
-      window.clearInterval(butlerProgressIntervalRef.current);
-      butlerProgressIntervalRef.current = null;
-    }
-    if (butlerHoldingTimerRef.current !== null) {
-      window.clearTimeout(butlerHoldingTimerRef.current);
-      butlerHoldingTimerRef.current = null;
-    }
-  };
-
-  const startButlerLongPress = (e: React.PointerEvent) => {
-    butlerPointerStartRef.current = { x: e.clientX, y: e.clientY };
-    butlerSuppressClickRef.current = false;
-    setIsButlerHolding(true);
-    setButlerHoldingProgress(0);
-
-    const holdStartTime = Date.now();
-    const HOLD_DURATION = 380;
-
-    if (butlerProgressIntervalRef.current !== null) {
-      window.clearInterval(butlerProgressIntervalRef.current);
-    }
-    butlerProgressIntervalRef.current = window.setInterval(() => {
-      const elapsed = Date.now() - holdStartTime;
-      const progress = Math.min(1, elapsed / HOLD_DURATION);
-      setButlerHoldingProgress(progress);
-    }, 25);
-
-    if (butlerHoldingTimerRef.current !== null) {
-      window.clearTimeout(butlerHoldingTimerRef.current);
-    }
-    butlerHoldingTimerRef.current = window.setTimeout(() => {
-      butlerHoldingTimerRef.current = null;
-      if (butlerProgressIntervalRef.current !== null) {
-        window.clearInterval(butlerProgressIntervalRef.current);
-        butlerProgressIntervalRef.current = null;
-      }
-      setButlerHoldingProgress(1);
-      butlerSuppressClickRef.current = true;
-      setIsButlerHolding(false);
-
-      const reactionList: ButlerReactionKind[] = [
-        'pouty',
-        'singing',
-        'surprise',
-        'playful',
-        'dizzy',
-        'tickle',
-        'supercharge',
-      ];
-      const chosenKind =
-        reactionList[butlerReactionIndexRef.current % reactionList.length];
-      butlerReactionIndexRef.current += 1;
-
-      const cfg =
-        BUTLER_REACTION_CONFIGS.find((c) => c.id === chosenKind) ??
-        BUTLER_REACTION_CONFIGS[0];
-
-      triggerHapticFeedback(cfg.haptic, !powerSavingMode, {
-        silentAudio: true,
-      });
-      if (!isMuted) {
-        cfg.playAudio({ muted: isMuted });
-      }
-      setIsButlerEdgeDocked(false);
-      setActiveButlerReaction({ kind: chosenKind, nonce: Date.now() });
-
-      if (butlerReactionClearTimerRef.current !== null) {
-        window.clearTimeout(butlerReactionClearTimerRef.current);
-      }
-      butlerReactionClearTimerRef.current = window.setTimeout(() => {
-        setActiveButlerReaction(null);
-        butlerReactionClearTimerRef.current = null;
-      }, 5500);
-    }, HOLD_DURATION);
-  };
 
   const handleButlerDragPointerDown = (
     e: React.PointerEvent,
@@ -546,7 +659,65 @@ export default function App() {
   ) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.stopPropagation();
-    startButlerLongPress(e);
+    wakeButlerFromStandbyRef.current();
+    butlerSuppressClickRef.current = false;
+    clearButlerHoldTimers();
+    cancelButlerPhysicsRef.current?.();
+    cancelButlerPhysicsRef.current = null;
+
+    if (!currentlyDocked) {
+      setIsButlerHolding(true);
+      const HOLD_DURATION_MS = 380;
+
+      butlerHoldTimerRef.current = window.setTimeout(() => {
+        clearButlerHoldTimers();
+        butlerSuppressClickRef.current = true;
+        const kinds: ButlerReactionKind[] = BUTLER_REACTION_CONFIGS.map(
+          (c) => c.id
+        );
+        const kind =
+          kinds[butlerReactionIndexRef.current % kinds.length] ?? 'singing';
+        const isEscalated =
+          kind === 'pouty' && butlerLastReactionKindRef.current === 'pouty';
+        butlerReactionIndexRef.current += 1;
+        butlerLastReactionKindRef.current = kind;
+
+        const cfg = getButlerReactionConfig(kind);
+        triggerHapticFeedback(cfg.haptic, !powerSavingMode);
+        cfg.playAudio({ muted: powerSavingMode || getSoundMuted() });
+        if (!powerSavingMode) {
+          triggerSquashImpulse(butlerScaleX, butlerScaleY, 'y', 950);
+        }
+        setFloatingButlerReaction({
+          kind,
+          nonce: Date.now(),
+          escalated: isEscalated,
+        });
+
+        if (butlerReactionClearTimerRef.current !== null) {
+          window.clearTimeout(butlerReactionClearTimerRef.current);
+        }
+        butlerReactionClearTimerRef.current = window.setTimeout(() => {
+          setFloatingButlerReaction(null);
+          butlerReactionClearTimerRef.current = null;
+        }, 5200);
+      }, HOLD_DURATION_MS);
+    }
+
+    // 在 pointerdown 时一次性缓存父容器矩形与安全边界，避免高频 pointermove 触发布局回流
+    const parentEl = butlerParentContainerRef.current;
+    const parentBounds = getButlerParentBounds(parentEl);
+    const { minY, maxY } = getButlerVerticalBounds(
+      hasBottomButlerBarRef.current,
+      parentEl
+    );
+    const orbWidth = currentlyDocked ? 44 : 48;
+    const minDragX = currentlyDocked
+      ? parentBounds.left
+      : parentBounds.left + 8;
+    const maxDragX = currentlyDocked
+      ? Math.max(parentBounds.left, parentBounds.right - orbWidth)
+      : Math.max(parentBounds.left + 8, parentBounds.right - orbWidth - 8);
 
     butlerDragSessionRef.current = {
       pointerId: e.pointerId,
@@ -556,98 +727,214 @@ export default function App() {
       startPosY: butlerPosY.get(),
       dragging: false,
       lastClientX: e.clientX,
+      lastClientY: e.clientY,
+      latestClientX: e.clientX,
+      latestClientY: e.clientY,
       lastTime: performance.now(),
       vx: 0,
+      vy: 0,
+      rafPending: null,
+      parentLeft: parentBounds.left,
+      parentRight: parentBounds.right,
+      minY,
+      maxY,
+      minDragX,
+      maxDragX,
+    };
+
+    const flushDragFrame = () => {
+      const session = butlerDragSessionRef.current;
+      if (!session) return;
+      session.rafPending = null;
+      const now = performance.now();
+      const dtSec = Math.max(0.008, (now - session.lastTime) / 1000);
+      const instVx = (session.latestClientX - session.lastClientX) / dtSec;
+      const instVy = (session.latestClientY - session.lastClientY) / dtSec;
+      // 指数平滑瞬时速度，过滤触控采样的抖动尖峰
+      session.vx = session.vx * 0.45 + instVx * 0.55;
+      session.vy = session.vy * 0.45 + instVy * 0.55;
+      session.lastClientX = session.latestClientX;
+      session.lastClientY = session.latestClientY;
+      session.lastTime = now;
+
+      const dx = session.latestClientX - session.startClientX;
+      const dy = session.latestClientY - session.startClientY;
+      const nextX = applyRubberBandDrag(
+        session.startPosX + dx,
+        session.minDragX,
+        session.maxDragX,
+        24
+      );
+      const nextY = applyRubberBandDrag(
+        session.startPosY + dy,
+        session.minY,
+        session.maxY,
+        20
+      );
+      butlerPosX.set(nextX);
+      butlerPosY.set(nextY);
     };
 
     const handleWindowMove = (ev: PointerEvent) => {
       const session = butlerDragSessionRef.current;
       if (!session || ev.pointerId !== session.pointerId) return;
+      session.latestClientX = ev.clientX;
+      session.latestClientY = ev.clientY;
       const dx = ev.clientX - session.startClientX;
       const dy = ev.clientY - session.startClientY;
 
-      if (!session.dragging && Math.hypot(dx, dy) > 6) {
+      if (!session.dragging && Math.hypot(dx, dy) > 9) {
+        clearButlerHoldTimers();
         session.dragging = true;
         butlerWasDraggedRef.current = true;
         butlerSuppressClickRef.current = true;
-        clearButlerLongPress();
         setIsButlerDragging(true);
       }
 
-      if (session.dragging) {
-        const now = performance.now();
-        const dt = Math.max(8, now - session.lastTime);
-        session.vx = ((ev.clientX - session.lastClientX) / dt) * 1000;
-        session.lastClientX = ev.clientX;
-        session.lastTime = now;
-
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const maxDragX = currentlyDocked ? vw - 16 : vw - 24;
-        const nextX = Math.max(-24, Math.min(maxDragX, session.startPosX + dx));
-        const nextY = Math.max(64, Math.min(vh - 116, session.startPosY + dy));
-        butlerPosX.set(nextX);
-        butlerPosY.set(nextY);
+      // 将高频 pointermove 合并至单帧 rAF，降低高刷屏下 CPU 占用
+      if (session.dragging && session.rafPending === null) {
+        session.rafPending = window.requestAnimationFrame(flushDragFrame);
       }
     };
 
     const finishDrag = (ev: PointerEvent) => {
       const session = butlerDragSessionRef.current;
       if (!session || ev.pointerId !== session.pointerId) return;
+      if (session.rafPending !== null) {
+        window.cancelAnimationFrame(session.rafPending);
+        session.rafPending = null;
+        if (session.dragging) {
+          flushDragFrame();
+        }
+      }
+      clearButlerHoldTimers();
       window.removeEventListener('pointermove', handleWindowMove);
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('pointercancel', finishDrag);
       butlerDragSessionRef.current = null;
-      clearButlerLongPress();
 
       if (session.dragging) {
         setIsButlerDragging(false);
-        const vw = window.innerWidth;
-        const { minY, maxY } = getButlerVerticalBounds();
+        const {
+          parentLeft,
+          parentRight,
+          minY: cachedMinY,
+          maxY: cachedMaxY,
+        } = session;
+        const parentMidX = (parentLeft + parentRight) / 2;
         const currentX = butlerPosX.get();
         const currentY = butlerPosY.get();
-        const width = currentlyDocked ? 38 : 48;
+        const width = currentlyDocked ? 44 : 48;
         const centerX = currentX + width / 2;
-        const nextSide: 'left' | 'right' = centerX < vw / 2 ? 'left' : 'right';
+        const initialSide: 'left' | 'right' =
+          centerX < parentMidX ? 'left' : 'right';
 
         let nextDocked = currentlyDocked;
         if (!currentlyDocked) {
           const pushedPastEdge =
-            (nextSide === 'left' && (currentX < -6 || (session.vx < -460 && currentX < 48))) ||
-            (nextSide === 'right' && (currentX > vw - 42 || (session.vx > 460 && currentX > vw - 96)));
+            (initialSide === 'left' &&
+              (currentX <= parentLeft + 4 ||
+                (session.vx < -460 && currentX < parentLeft + 48))) ||
+            (initialSide === 'right' &&
+              (currentX >= parentRight - width - 4 ||
+                (session.vx > 460 && currentX > parentRight - 96)));
           nextDocked = pushedPastEdge;
         } else {
           const pulledInside =
-            (butlerFloatingPos.side === 'left' && currentX > 22) ||
-            (butlerFloatingPos.side === 'right' && currentX < vw - 60);
+            (butlerFloatingPos.side === 'left' &&
+              currentX > parentLeft + 22) ||
+            (butlerFloatingPos.side === 'right' &&
+              currentX < parentRight - 66);
           if (pulledInside) nextDocked = false;
         }
 
-        const nextYRatio =
-          maxY > minY
-            ? Math.max(0, Math.min(1, (currentY - minY) / (maxY - minY)))
-            : 0.92;
+        const commitFinalSnap = (
+          finalX: number,
+          finalY: number,
+          finalDocked: boolean
+        ) => {
+          const finalCenterX = finalX + (finalDocked ? 22 : 24);
+          const nextSide: 'left' | 'right' =
+            finalCenterX < parentMidX ? 'left' : 'right';
+          const nextYRatio =
+            cachedMaxY > cachedMinY
+              ? Math.max(
+                  0,
+                  Math.min(1, (finalY - cachedMinY) / (cachedMaxY - cachedMinY))
+                )
+              : 0.92;
 
-        setButlerFloatingPos({ side: nextSide, yRatio: nextYRatio });
-        setIsButlerEdgeDocked(nextDocked);
-        const target = computeButlerSnappedCoords(nextSide, nextYRatio, nextDocked);
-        if (powerSavingMode) {
-          butlerPosX.set(target.x);
-          butlerPosY.set(target.y);
+          setButlerFloatingPos({ side: nextSide, yRatio: nextYRatio });
+          setIsButlerEdgeDocked(finalDocked);
+          const target = computeButlerSnappedCoords(
+            nextSide,
+            nextYRatio,
+            finalDocked,
+            hasBottomButlerBarRef.current,
+            butlerParentContainerRef.current
+          );
+          if (powerSavingMode) {
+            butlerPosX.set(target.x);
+            butlerPosY.set(target.y);
+          } else {
+            animate(butlerPosX, target.x, APPLE_SPRING_BOUNCY);
+            animate(butlerPosY, target.y, APPLE_SPRING_BOUNCY);
+            triggerSquashImpulse(
+              butlerScaleX,
+              butlerScaleY,
+              'x',
+              Math.max(420, Math.abs(session.vx))
+            );
+            butlerBubbleOffsetX.set(nextSide === 'left' ? -10 : 10);
+            animate(butlerBubbleOffsetX, 0, APPLE_SPRING_BOUNCY);
+            animate(butlerBubbleOffsetY, 0, APPLE_SPRING_BOUNCY);
+          }
+          triggerHapticFeedback('tap', !powerSavingMode);
+
+          window.setTimeout(() => {
+            butlerWasDraggedRef.current = false;
+            butlerSuppressClickRef.current = false;
+          }, 80);
+        };
+
+        // 省电模式或主动贴边停靠时直接弹性吸附至父容器两侧；常规自由拖抛则启用父容器边界内的 2D Bouncy 碰撞模拟
+        if (powerSavingMode || nextDocked) {
+          commitFinalSnap(currentX, currentY, nextDocked);
         } else {
-          animate(butlerPosX, target.x, APPLE_SPRING_SNAPPY);
-          animate(butlerPosY, target.y, APPLE_SPRING_SNAPPY);
+          const inset = 16;
+          const minBoundX = parentLeft + inset;
+          const maxBoundX = Math.max(minBoundX, parentRight - 48 - inset);
+          cancelButlerPhysicsRef.current = startBouncyThrowSimulation({
+            posX: butlerPosX,
+            posY: butlerPosY,
+            scaleX: butlerScaleX,
+            scaleY: butlerScaleY,
+            bubbleOffsetX: butlerBubbleOffsetX,
+            initialVx: session.vx,
+            initialVy: session.vy,
+            bounds: {
+              minX: minBoundX,
+              maxX: maxBoundX,
+              minY: cachedMinY,
+              maxY: cachedMaxY,
+            },
+            restitution: 0.56,
+            friction: 3.7,
+            stopSpeed: 185,
+            maxDurationMs: 680,
+            onBoundaryImpact: () => {
+              triggerHapticFeedback('tap', !powerSavingMode);
+            },
+            onSettle: (res) => {
+              cancelButlerPhysicsRef.current = null;
+              commitFinalSnap(res.x, res.y, false);
+            },
+          });
         }
-        triggerHapticFeedback('tap', !powerSavingMode);
-
-        window.setTimeout(() => {
-          butlerWasDraggedRef.current = false;
-          butlerSuppressClickRef.current = false;
-        }, 80);
       }
     };
 
-    window.addEventListener('pointermove', handleWindowMove);
+    window.addEventListener('pointermove', handleWindowMove, { passive: true });
     window.addEventListener('pointerup', finishDrag);
     window.addEventListener('pointercancel', finishDrag);
   };
@@ -670,10 +957,6 @@ export default function App() {
   const [bookings, setBookings] = useState<BookingOrder[]>(loadInitialBookings);
   const bookingsRef = useRef<BookingOrder[]>(bookings);
   bookingsRef.current = bookings;
-  const [bookingCacheSavedAt, setBookingCacheSavedAt] = useState<string | null>(
-    loadInitialBookingCacheSavedAt
-  );
-  const [bookingCachePersistError, setBookingCachePersistError] = useState(false);
   const skipNextBroadcastRef = useRef(false);
   const tabSenderIdRef = useRef(
     `tab-${Math.random().toString(36).slice(2, 10)}`
@@ -714,9 +997,9 @@ export default function App() {
     nonce?: number;
   } | null>(null);
   const [butlerWeatherTick, setButlerWeatherTick] = useState(0);
-  const [dismissedButlerPreviewKey, setDismissedButlerPreviewKey] = useState<
-    string | null
-  >(null);
+  const [dismissedButlerPreviewKeys, setDismissedButlerPreviewKeys] = useState<
+    string[]
+  >([]);
   const [isButlerEdgeDocked, setIsButlerEdgeDocked] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -731,12 +1014,6 @@ export default function App() {
   const [activeCouponIntent, setActiveCouponIntent] =
     useState<CouponItem | null>(null);
   const [checkoutOrderId, setCheckoutOrderId] = useState<string | null>(null);
-  const [paymentAttempts, setPaymentAttempts] = useState<DemoPaymentAttempt[]>(
-    loadInitialDemoPaymentAttempts
-  );
-  const paymentAttemptsRef = useRef<DemoPaymentAttempt[]>(paymentAttempts);
-  paymentAttemptsRef.current = paymentAttempts;
-  const paymentAttemptsRecoveryDoneRef = useRef(false);
   const [refundOrderId, setRefundOrderId] = useState<string | null>(null);
   const [newlyActivatedOrderId, setNewlyActivatedOrderId] = useState<string | null>(null);
   const [paymentSuccessOrder, setPaymentSuccessOrder] = useState<{
@@ -796,6 +1073,340 @@ export default function App() {
   useEffect(() => {
     saveButlerRequests(butlerRequests);
   }, [butlerRequests]);
+
+  // Firebase Auth + Firestore 云端跨设备同步状态
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudSyncedAt, setCloudSyncedAt] = useState<string | null>(null);
+  const [asyncCloudError, setAsyncCloudError] = useState<Error | null>(null);
+  const [rewardedReviewPackages, setRewardedReviewPackages] = useState<string[]>(
+    loadInitialRewardedReviewPackages
+  );
+
+  if (asyncCloudError) {
+    throw asyncCloudError;
+  }
+
+  const cloudHydratedUidRef = useRef<string | null>(null);
+  const remoteBookingStatusMapRef = useRef<Map<string, BookingOrder['status']>>(
+    new Map()
+  );
+  const remoteBookingSigMapRef = useRef<Map<string, string>>(new Map());
+  const remoteTravelerIdsRef = useRef<Set<string>>(new Set());
+  const remoteTravelerSigMapRef = useRef<Map<string, string>>(new Map());
+  const remoteTitleIdsRef = useRef<Set<string>>(new Set());
+  const remoteTitleSigMapRef = useRef<Map<string, string>>(new Map());
+  const remoteButlerStatusMapRef = useRef<
+    Map<string, ButlerServiceRequest['status']>
+  >(new Map());
+  const remoteButlerSigMapRef = useRef<Map<string, string>>(new Map());
+
+  const travelersRef = useRef(travelers);
+  travelersRef.current = travelers;
+  const invoiceTitlesRef = useRef(invoiceTitles);
+  invoiceTitlesRef.current = invoiceTitles;
+  const butlerRequestsRef = useRef(butlerRequests);
+  butlerRequestsRef.current = butlerRequests;
+  const savedPackageIdsRef = useRef(savedPackageIds);
+  savedPackageIdsRef.current = savedPackageIds;
+  const pointsBalanceRef = useRef(pointsBalance);
+  pointsBalanceRef.current = pointsBalance;
+  const rewardedReviewPackagesRef = useRef(rewardedReviewPackages);
+  rewardedReviewPackagesRef.current = rewardedReviewPackages;
+  const vacationPersonaRef = useRef(vacationPersona);
+  vacationPersonaRef.current = vacationPersona;
+  const firebaseUserRef = useRef(firebaseUser);
+  firebaseUserRef.current = firebaseUser;
+
+  useEffect(() => {
+    if (isStaticDemo) return;
+    try {
+      const unsub = subscribePublicPackageReviews((reviews) => {
+        syncCloudPackageReviewsSnapshot(reviews);
+      });
+      return () => unsub();
+    } catch (err) {
+      setAsyncCloudError(err instanceof Error ? err : new Error(String(err)));
+      return undefined;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isStaticDemo) {
+      setAuthReady(true);
+      return;
+    }
+    let userUnsub: (() => void) | null = null;
+    let activeSession = true;
+
+    const authUnsub = onAuthStateChanged(auth, (user) => {
+      userUnsub?.();
+      userUnsub = null;
+      cloudHydratedUidRef.current = null;
+      setAuthReady(true);
+
+      if (!user) {
+        setFirebaseUser(null);
+        setCloudSyncing(false);
+        return;
+      }
+
+      setFirebaseUser(user);
+      setCloudSyncing(true);
+
+      void ensureCloudUserDocuments({
+        user,
+        localPointsBalance: pointsBalanceRef.current,
+        localSavedPackageIds: savedPackageIdsRef.current,
+        localRewardedPackages: rewardedReviewPackagesRef.current,
+        localBookings: bookingsRef.current,
+        localTravelers: travelersRef.current,
+        localInvoiceTitles: invoiceTitlesRef.current,
+        localButlerRequests: butlerRequestsRef.current,
+        vacationPersonaTag: vacationPersonaRef.current?.personaTag,
+      })
+        .then((hydrated) => {
+          if (!activeSession) return;
+          setPointsBalance(hydrated.profile.pointsBalance);
+          setSavedPackageIds(hydrated.profile.savedPackageIds);
+          setRewardedReviewPackages(hydrated.profile.rewardedReviewPackages);
+          if (typeof window !== 'undefined') {
+            try {
+              window.localStorage.setItem(
+                REVIEW_REWARDED_PKGS_STORAGE_KEY,
+                JSON.stringify(hydrated.profile.rewardedReviewPackages)
+              );
+            } catch {
+              // ignore storage quota errors
+            }
+          }
+          remoteBookingStatusMapRef.current = hydrated.remoteBookingStatusMap;
+          remoteBookingSigMapRef.current = hydrated.remoteBookingSigMap;
+          remoteTravelerIdsRef.current = hydrated.remoteTravelerIds;
+          remoteTravelerSigMapRef.current = hydrated.remoteTravelerSigMap;
+          remoteTitleIdsRef.current = hydrated.remoteTitleIds;
+          remoteTitleSigMapRef.current = hydrated.remoteTitleSigMap;
+          remoteButlerStatusMapRef.current = hydrated.remoteButlerStatusMap;
+          remoteButlerSigMapRef.current = hydrated.remoteButlerSigMap;
+
+          setBookings(hydrated.bookings);
+          setTravelers(hydrated.travelers);
+          setInvoiceTitles(hydrated.invoiceTitles);
+          setButlerRequests(hydrated.butlerRequests);
+
+          userUnsub = subscribeUserAccountSnapshots(user.uid, {
+            getLocalBookings: () => bookingsRef.current,
+            onProfile: (profile) => {
+              setPointsBalance((curr) =>
+                curr === profile.pointsBalance ? curr : profile.pointsBalance
+              );
+              setSavedPackageIds((curr) =>
+                JSON.stringify(curr) === JSON.stringify(profile.savedPackageIds)
+                  ? curr
+                  : profile.savedPackageIds
+              );
+              setRewardedReviewPackages((curr) =>
+                JSON.stringify(curr) ===
+                JSON.stringify(profile.rewardedReviewPackages)
+                  ? curr
+                  : profile.rewardedReviewPackages
+              );
+            },
+            onBookings: (remoteBookings, statusMap, sigMap) => {
+              remoteBookingStatusMapRef.current = statusMap;
+              remoteBookingSigMapRef.current = sigMap;
+              if (remoteBookings.length > 0) {
+                setBookings((curr) => {
+                  const currById = new Map(curr.map((o) => [o.id, o]));
+                  const merged = remoteBookings.map((ro) => {
+                    const local = currById.get(ro.id);
+                    return local
+                      ? {
+                          ...ro,
+                          photos: local.photos,
+                          stepMemos: local.stepMemos,
+                          travelers: local.travelers,
+                          priceSnapshot: local.priceSnapshot,
+                          paymentExpiresAt: local.paymentExpiresAt,
+                        }
+                      : ro;
+                  });
+                  return merged;
+                });
+              }
+            },
+            onTravelers: (remoteTravelers, ids, sigMap) => {
+              remoteTravelerIdsRef.current = ids;
+              remoteTravelerSigMapRef.current = sigMap;
+              if (remoteTravelers.length > 0) {
+                setTravelers(remoteTravelers);
+              }
+            },
+            onInvoiceTitles: (remoteTitles, ids, sigMap) => {
+              remoteTitleIdsRef.current = ids;
+              remoteTitleSigMapRef.current = sigMap;
+              if (remoteTitles.length > 0) {
+                setInvoiceTitles(remoteTitles);
+              }
+            },
+            onButlerRequests: (remoteRequests, statusMap, sigMap) => {
+              remoteButlerStatusMapRef.current = statusMap;
+              remoteButlerSigMapRef.current = sigMap;
+              if (remoteRequests.length > 0) {
+                setButlerRequests(remoteRequests);
+              }
+            },
+          });
+
+          cloudHydratedUidRef.current = user.uid;
+          setCloudSyncing(false);
+          setCloudSyncedAt(
+            new Date().toLocaleTimeString('zh-CN', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          );
+        })
+        .catch((err) => {
+          setCloudSyncing(false);
+          setAsyncCloudError(
+            err instanceof Error ? err : new Error(String(err))
+          );
+        });
+    });
+
+    return () => {
+      activeSession = false;
+      userUnsub?.();
+      authUnsub();
+    };
+  }, []);
+
+  const markCloudSyncedNow = () => {
+    setCloudSyncedAt(
+      new Date().toLocaleTimeString('zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    );
+  };
+
+  useEffect(() => {
+    if (!firebaseUser || cloudHydratedUidRef.current !== firebaseUser.uid) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void syncBookingsDeltaToCloud(
+        firebaseUser.uid,
+        bookings,
+        remoteBookingStatusMapRef.current,
+        remoteBookingSigMapRef.current
+      )
+        .then(markCloudSyncedNow)
+        .catch((err) =>
+          setAsyncCloudError(err instanceof Error ? err : new Error(String(err)))
+        );
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [bookings, firebaseUser]);
+
+  useEffect(() => {
+    if (!firebaseUser || cloudHydratedUidRef.current !== firebaseUser.uid) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void syncTravelersDeltaToCloud(
+        firebaseUser.uid,
+        travelers,
+        remoteTravelerIdsRef.current,
+        remoteTravelerSigMapRef.current
+      )
+        .then(markCloudSyncedNow)
+        .catch((err) =>
+          setAsyncCloudError(err instanceof Error ? err : new Error(String(err)))
+        );
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [travelers, firebaseUser]);
+
+  useEffect(() => {
+    if (!firebaseUser || cloudHydratedUidRef.current !== firebaseUser.uid) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void syncInvoiceTitlesDeltaToCloud(
+        firebaseUser.uid,
+        invoiceTitles,
+        remoteTitleIdsRef.current,
+        remoteTitleSigMapRef.current
+      )
+        .then(markCloudSyncedNow)
+        .catch((err) =>
+          setAsyncCloudError(err instanceof Error ? err : new Error(String(err)))
+        );
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [invoiceTitles, firebaseUser]);
+
+  useEffect(() => {
+    if (!firebaseUser || cloudHydratedUidRef.current !== firebaseUser.uid) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void syncButlerRequestsDeltaToCloud(
+        firebaseUser.uid,
+        butlerRequests,
+        remoteButlerStatusMapRef.current,
+        remoteButlerSigMapRef.current
+      )
+        .then(markCloudSyncedNow)
+        .catch((err) =>
+          setAsyncCloudError(err instanceof Error ? err : new Error(String(err)))
+        );
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [butlerRequests, firebaseUser]);
+
+  useEffect(() => {
+    if (!firebaseUser || cloudHydratedUidRef.current !== firebaseUser.uid) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void syncUserProfileToCloud(firebaseUser.uid, {
+        displayName: firebaseUser.displayName || '云栖旅人',
+        photoURL: firebaseUser.photoURL || undefined,
+        pointsBalance,
+        savedPackageIds,
+        rewardedReviewPackages,
+      })
+        .then(markCloudSyncedNow)
+        .catch((err) =>
+          setAsyncCloudError(err instanceof Error ? err : new Error(String(err)))
+        );
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [pointsBalance, savedPackageIds, rewardedReviewPackages, firebaseUser]);
+
+  useEffect(() => {
+    if (
+      !firebaseUser ||
+      cloudHydratedUidRef.current !== firebaseUser.uid ||
+      !vacationPersona?.personaTag
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void syncPrivatePersonaToCloud(
+        firebaseUser.uid,
+        firebaseUser.email || '',
+        vacationPersona.personaTag
+      ).catch((err) =>
+        setAsyncCloudError(err instanceof Error ? err : new Error(String(err)))
+      );
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [vacationPersona, firebaseUser]);
 
   const pushNotification = (
     payload: Omit<AppNotification, 'id' | 'createdAt' | 'read'> & {
@@ -870,6 +1481,9 @@ export default function App() {
   >(undefined);
   const [selectedPkgBookingContext, setSelectedPkgBookingContext] =
     useState<BookingOrder | null>(null);
+  const [selectedPkgInitialTab, setSelectedPkgInitialTab] = useState<
+    'details' | 'reviews'
+  >('details');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchPreset, setSearchPreset] = useState<{
     scene?: SceneId;
@@ -910,8 +1524,6 @@ export default function App() {
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
-  const [isConnectionChecking, setIsConnectionChecking] = useState(false);
-  const [connectionCheckLabel, setConnectionCheckLabel] = useState<string | null>(null);
   const [browsingHistory, setBrowsingHistory] = useState<BrowsingHistoryEntry[]>(
     loadBrowsingHistory
   );
@@ -939,52 +1551,6 @@ export default function App() {
       return false;
     }
   });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || isButlerDragging) return;
-    const target = computeButlerSnappedCoords(
-      butlerFloatingPos.side,
-      butlerFloatingPos.yRatio,
-      isButlerEdgeDocked
-    );
-    if (powerSavingMode) {
-      butlerPosX.set(target.x);
-      butlerPosY.set(target.y);
-    } else {
-      animate(butlerPosX, target.x, APPLE_SPRING_SNAPPY);
-      animate(butlerPosY, target.y, APPLE_SPRING_SNAPPY);
-    }
-  }, [
-    butlerFloatingPos.side,
-    butlerFloatingPos.yRatio,
-    isButlerEdgeDocked,
-    isButlerDragging,
-    powerSavingMode,
-    butlerPosX,
-    butlerPosY,
-  ]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleResize = () => {
-      if (butlerDragSessionRef.current?.dragging) return;
-      const target = computeButlerSnappedCoords(
-        butlerFloatingPos.side,
-        butlerFloatingPos.yRatio,
-        isButlerEdgeDocked
-      );
-      butlerPosX.set(target.x);
-      butlerPosY.set(target.y);
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [
-    butlerFloatingPos.side,
-    butlerFloatingPos.yRatio,
-    isButlerEdgeDocked,
-    butlerPosX,
-    butlerPosY,
-  ]);
   const [darkModePreference, setDarkModePreference] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -1010,6 +1576,13 @@ export default function App() {
       return 'neutral';
     }
   });
+  const [themeCrossfade, setThemeCrossfade] = useState<{
+    id: number;
+    fromSwatch: string;
+    toSwatch: string;
+  } | null>(null);
+  const themeClassTimerRef = useRef<number | null>(null);
+  const themeVeilTimerRef = useRef<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [itineraryLocale, setItineraryLocale] = useState<ItineraryLocale>(() =>
     getInitialItineraryLocale()
@@ -1061,17 +1634,6 @@ export default function App() {
     selectedTravelers?: OrderTravelerSnapshot[];
     report: BookingConflictReport;
   } | null>(null);
-  const [pendingBookingReprice, setPendingBookingReprice] = useState<{
-    pkg: PackageItem;
-    originalDate: string;
-    suggestedDate: string;
-    guests: string;
-    previousPricing: CheckoutPricingResult;
-    revisedPricing: CheckoutPricingResult;
-    previousCoupon?: { id: string; title: string; discount: number };
-    revisedCoupon?: { id: string; title: string; discount: number };
-    selectedTravelers?: OrderTravelerSnapshot[];
-  } | null>(null);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1105,6 +1667,8 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const previousScrollRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = 'manual';
     lastScrollYRef.current = Math.max(0, window.scrollY);
 
     // 缓存页面几何尺寸，避免高频滚动每帧触发 document.documentElement.scrollHeight 强制重排 (layout thrashing)
@@ -1149,6 +1713,8 @@ export default function App() {
       const rawY = Math.max(0, window.scrollY);
       const { viewportH, scrollH, maxScrollY } = getDocMetrics();
       const clampedY = Math.min(rawY, maxScrollY);
+      tabScrollPositionsRef.current[activeTabRef.current] = clampedY;
+      const signedDelta = clampedY - lastScrollYRef.current;
       lastScrollYRef.current = clampedY;
 
       // 顶部紧凑态比对去重（仅在状态实际翻转时调用 setState，减轻低端机渲染负载）
@@ -1189,14 +1755,36 @@ export default function App() {
         return;
       }
 
-      // 底部导航与智能管家在浏览过程中保持常显，避免滚动状态切换造成入口闪退。
-      // 发现页搜索框只做视觉折叠并保留原始占位，文档高度不会随滚动突变。
-      scrollBurstTravelRef.current = 0;
-      clearTabFadeTimer();
-      if (isTabBarHiddenRef.current) {
-        isTabBarHiddenRef.current = false;
-        setIsTabBarHidden(false);
+      // 页面无可滚动空间时保持底部 Tab、智能管家常显
+      if (maxScrollY <= 40) {
+        clearTabFadeTimer();
+        scrollBurstTravelRef.current = 0;
+        if (isTabBarHiddenRef.current) {
+          isTabBarHiddenRef.current = false;
+          setIsTabBarHidden(false);
+        }
+        return;
       }
+
+      // 保持底部 Tab、搜索入口与智能管家在移动端滚动时常显。
+      if (Math.abs(signedDelta) >= 2) {
+        scrollBurstTravelRef.current = 0;
+      }
+
+      // 停止滑动后防抖动恢复：使用 280ms 防抖延时结合 rAF 在下一帧统一渲染，确保低性能设备无掉帧
+      clearTabFadeTimer();
+      tabFadeResetTimerRef.current = window.setTimeout(() => {
+        tabFadeRestoreRafRef.current = window.requestAnimationFrame(() => {
+          tabFadeRestoreRafRef.current = null;
+          scrollBurstTravelRef.current = 0;
+          getDocMetrics(true);
+          if (isTabBarHiddenRef.current) {
+            isTabBarHiddenRef.current = false;
+            setIsTabBarHidden(false);
+          }
+          tabFadeResetTimerRef.current = null;
+        });
+      }, 280);
     };
 
     // requestAnimationFrame 频率限制：单帧内至多排队执行一次重算
@@ -1228,6 +1816,7 @@ export default function App() {
         window.clearTimeout(resizeDebounceTimer);
       }
       clearTabFadeTimer();
+      window.history.scrollRestoration = previousScrollRestoration;
     };
   }, []);
 
@@ -1249,15 +1838,6 @@ export default function App() {
         window.clearTimeout(rocketChargeAutoTimerRef.current);
       }
       rocketStopChargeAudioRef.current?.();
-      if (butlerProgressIntervalRef.current !== null) {
-        window.clearInterval(butlerProgressIntervalRef.current);
-      }
-      if (butlerHoldingTimerRef.current !== null) {
-        window.clearTimeout(butlerHoldingTimerRef.current);
-      }
-      if (butlerReactionClearTimerRef.current !== null) {
-        window.clearTimeout(butlerReactionClearTimerRef.current);
-      }
       if (tabFadeRestoreRafRef.current !== null) {
         window.cancelAnimationFrame(tabFadeRestoreRafRef.current);
       }
@@ -1269,6 +1849,21 @@ export default function App() {
       }
       if (reviewFeedbackTimerRef.current !== null) {
         window.clearTimeout(reviewFeedbackTimerRef.current);
+      }
+      clearButlerHoldTimers();
+      cancelButlerPhysicsRef.current?.();
+      cancelButlerPhysicsRef.current = null;
+      if (butlerReactionClearTimerRef.current !== null) {
+        window.clearTimeout(butlerReactionClearTimerRef.current);
+      }
+      if (themeClassTimerRef.current !== null) {
+        window.clearTimeout(themeClassTimerRef.current);
+      }
+      if (themeVeilTimerRef.current !== null) {
+        window.clearTimeout(themeVeilTimerRef.current);
+      }
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.remove('theme-crossfade-active');
       }
     };
   }, []);
@@ -1354,14 +1949,29 @@ export default function App() {
       const expParam = params.get('exp');
       const inviterParam = params.get('inviter');
 
-      if (tabParam === 'enterprise') {
-        prevTabRef.current = 'profile';
-        setActiveTab('profile');
-        setEnterpriseOpenTrigger((n) => n + 1);
+      let requestedTab: TabId = 'discover';
+      if (inviteParam && orderParam) {
+        requestedTab = 'itinerary';
+      } else if (tabParam === 'enterprise') {
+        requestedTab = 'profile';
       } else if (tabParam && TAB_ORDER.includes(tabParam as TabId)) {
-        const nextTab = tabParam as TabId;
-        prevTabRef.current = nextTab;
-        setActiveTab(nextTab);
+        requestedTab = tabParam as TabId;
+      } else if (orderParam) {
+        requestedTab = 'itinerary';
+      }
+
+      if (requestedTab !== activeTabRef.current) {
+        const previousTab = activeTabRef.current;
+        prepareTabScrollRestore(requestedTab);
+        const prevIdx = TAB_ORDER.indexOf(previousTab);
+        const nextIdx = TAB_ORDER.indexOf(requestedTab);
+        setTabDirection(nextIdx >= prevIdx ? 1 : -1);
+        prevTabRef.current = requestedTab;
+        setActiveTab(requestedTab);
+      }
+
+      if (tabParam === 'enterprise') {
+        setEnterpriseOpenTrigger((n) => n + 1);
       }
 
       if (inviteParam && orderParam) {
@@ -1396,8 +2006,6 @@ export default function App() {
                 : [sharedOrder, ...prev]
             );
           }
-          prevTabRef.current = 'itinerary';
-          setActiveTab('itinerary');
           setFocusedOrderId(orderParam);
           setCollabSession({
             token: inviteParam,
@@ -1418,14 +2026,10 @@ export default function App() {
         const matchedOrder = latestBookings.find(
           (b) => b.id === orderParam || b.qrPassCode === orderParam
         );
-        if (!tabParam) {
-          prevTabRef.current = 'itinerary';
-          setActiveTab('itinerary');
-        }
         if (matchedOrder) {
           setFocusedOrderId(matchedOrder.id);
           if (qrParam === '1' || qrParam === 'true') {
-            setQrModalOrderId(matchedOrder.id);
+            openQrPassModal(matchedOrder.id);
           }
           if (!inviteParam) {
             setToastMsg(`已定位订单 ${matchedOrder.id}`);
@@ -1478,15 +2082,8 @@ export default function App() {
     }
     try {
       window.localStorage.setItem(BOOKINGS_STORAGE_KEY, JSON.stringify(bookings));
-      const savedAt = new Date().toISOString();
-      window.localStorage.setItem(
-        BOOKINGS_CACHE_META_KEY,
-        JSON.stringify({ savedAt, orderCount: bookings.length })
-      );
-      setBookingCacheSavedAt(savedAt);
-      setBookingCachePersistError(false);
     } catch {
-      setBookingCachePersistError(true);
+      // ignore storage quota errors
     }
     if (typeof BroadcastChannel !== 'undefined') {
       const ch = new BroadcastChannel(COLLAB_CHANNEL_NAME);
@@ -1497,44 +2094,8 @@ export default function App() {
       });
       ch.close();
     }
+    syncBookingsReviewsSnapshot(bookings);
   }, [bookings]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(
-        DEMO_PAYMENT_ATTEMPTS_STORAGE_KEY,
-        JSON.stringify(paymentAttempts)
-      );
-    } catch {
-      // Keep the in-memory attempt available for this tab when local storage is full.
-    }
-  }, [paymentAttempts]);
-
-  useEffect(() => {
-    if (paymentAttemptsRecoveryDoneRef.current) return;
-    const unresolved = getUnresolvedDemoPaymentAttempt(paymentAttempts);
-    if (!unresolved) {
-      paymentAttemptsRecoveryDoneRef.current = true;
-      return;
-    }
-    const order = bookings.find((item) => item.id === unresolved.orderId);
-    if (order?.status === 'pending_payment') {
-      if (!order.paymentStatusUnknown) {
-        setBookings((prev) =>
-          prev.map((item) =>
-            item.id === order.id
-              ? { ...item, paymentStatusUnknown: true }
-              : item
-          )
-        );
-      }
-      setCheckoutOrderId(order.id);
-      setToastTone('warning');
-      setToastMsg('已恢复本地“结果未知”演练；这不代表真实支付状态，请勿据此判断扣款');
-    }
-    paymentAttemptsRecoveryDoneRef.current = true;
-  }, [bookings, paymentAttempts]);
 
   const dismissCollabVerifyToast = (orderId: string) => {
     const existingTimer = verifyToastTimersRef.current[orderId];
@@ -1633,10 +2194,6 @@ export default function App() {
         } catch {
           // ignore
         }
-      } else if (e.key === DEMO_PAYMENT_ATTEMPTS_STORAGE_KEY && e.newValue) {
-        const parsed = parseDemoPaymentAttempts(e.newValue);
-        paymentAttemptsRef.current = parsed;
-        setPaymentAttempts(parsed);
       }
     };
 
@@ -1678,98 +2235,32 @@ export default function App() {
     setToastMsg(msg);
   };
 
-  const handleSimulatePaymentUnknown = (orderId: string, method: PaymentMethod) => {
-    const order = bookingsRef.current.find((item) => item.id === orderId);
-    if (!order || order.status !== 'pending_payment' || !order.isDemoOrder) return;
-    const existing = getUnresolvedDemoPaymentAttempt(paymentAttemptsRef.current, orderId);
-    if (existing) {
-      setCheckoutOrderId(orderId);
-      notify('该订单已有未决演练记录，已暂停重复确认', 'warning');
+  const openPayModal = (orderId: string) => {
+    if (isStaticDemo) {
+      notify('静态演示版未接入真实支付；没有扣款或启用订单。', 'warning');
       return;
     }
-    const now = new Date().toISOString();
-    const attempt: DemoPaymentAttempt = {
-      id: `DEMO-PAY-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-      orderId,
-      method,
-      amount: order.totalPrice,
-      status: 'unknown',
-      createdAt: now,
-      updatedAt: now,
-      checkCount: 0,
-      isDemo: true,
-    };
-    const next = appendDemoPaymentAttempt(paymentAttemptsRef.current, attempt);
-    paymentAttemptsRef.current = next;
-    setPaymentAttempts(next);
-    setBookings((prev) =>
-      prev.map((item) =>
-        item.id === orderId ? { ...item, paymentStatusUnknown: true } : item
-      )
-    );
     setCheckoutOrderId(orderId);
-    notify('已保存本地结果未知演练；没有向支付渠道发起请求或扣款', 'warning');
   };
 
-  const handleCheckDemoPaymentStatus = (attempt: DemoPaymentAttempt) => {
-    const current = getUnresolvedDemoPaymentAttempt(paymentAttemptsRef.current, attempt.orderId);
-    if (!current || current.id !== attempt.id) return;
-    const now = new Date().toISOString();
-    const next = updateDemoPaymentAttempt(paymentAttemptsRef.current, attempt.id, {
-      lastCheckedAt: now,
-      updatedAt: now,
-      checkCount: current.checkCount + 1,
-    });
-    paymentAttemptsRef.current = next;
-    setPaymentAttempts(next);
-    notify('本地检查完成：仍为“结果未知”；原型没有真实支付网关可查询', 'warning');
-  };
-
-  const handleEndDemoPaymentAttempt = (attempt: DemoPaymentAttempt) => {
-    const current = getUnresolvedDemoPaymentAttempt(paymentAttemptsRef.current, attempt.orderId);
-    if (!current || current.id !== attempt.id) return;
-    const now = new Date().toISOString();
-    const next = updateDemoPaymentAttempt(paymentAttemptsRef.current, attempt.id, {
-      status: 'ended_unpaid',
-      updatedAt: now,
-      lastCheckedAt: now,
-    });
-    paymentAttemptsRef.current = next;
-    setPaymentAttempts(next);
-    setBookings((prev) =>
-      prev.map((item) =>
-        item.id === attempt.orderId
-          ? { ...item, paymentStatusUnknown: false }
-          : item
-      )
-    );
-    const order = bookingsRef.current.find((item) => item.id === attempt.orderId);
-    if (
-      order &&
-      BookingOrderLifecycle.isDeadlineExpired(
-        { ...order, paymentStatusUnknown: false },
-        Date.now()
-      )
-    ) {
-      expireOrCancelOrder(
-        attempt.orderId,
-        `待付订单 ${attempt.orderId} 已超时关闭，锁定的优惠券与积分已退回`
-      );
+  const openQrPassModal = (orderId: string | null) => {
+    if (isStaticDemo) {
+      notify('演示核销码不可用于真实核销。', 'warning');
       return;
     }
-    notify('本地演练已结束并恢复待支付操作；不代表任何真实交易结果');
+    setQrModalOrderId(orderId);
   };
 
-  const handleContactSupportForDemo = (orderId: string) => {
-    setCheckoutOrderId(null);
-    setButlerModalState({
-      orderId,
-      category: 'consult',
-      tab: 'ai',
-      aiPrompt: `我想了解订单 ${orderId} 的支付恢复路径。请说明：本原型只有本机演练记录，没有接入真实支付查询或人工客服；不要声称已经查询到交易结果。`,
-      nonce: Date.now(),
-    });
-    notify('已打开本地管家问答面板；不是已送达的人工客服请求');
+  const openInvoiceModal = (orderId?: string | null) => {
+    if (isStaticDemo) {
+      notify('静态演示版未接入真实开票，未提交申请。', 'warning');
+      return;
+    }
+    setInvoiceModalState({ orderId: orderId ?? null });
+  };
+
+  const openRefundModal = (orderId: string) => {
+    setRefundOrderId(orderId);
   };
 
   // 检测网络在线/离线状态并在断网时通过 Toast 提示离线缓存降级方案
@@ -1778,15 +2269,14 @@ export default function App() {
 
     const handleOffline = () => {
       setIsOnline(false);
-      setConnectionCheckLabel(null);
       setToastTone('warning');
-      setToastMsg('浏览器报告网络已断开；订单快照可读，但库存、价格与支付状态无法核验');
+      setToastMsg(isStaticDemo ? '当前离线：可查看已缓存的静态页面与本机演示订单；实时库存、支付、核销和云同步不可用。' : '当前网络已断开，核销码验证等部分实时数据将暂时使用离线缓存方案');
     };
 
     const handleOnline = () => {
       setIsOnline(true);
       setToastTone('default');
-      setToastMsg('浏览器报告网络接口已恢复；这不代表缓存、库存、报价或支付状态已同步');
+      setToastMsg(isStaticDemo ? '网络已恢复；演示订单仍仅保存在本机，未向云端同步。' : '网络已恢复，离线缓存与实时服务状态已重新同步');
     };
 
     if (!navigator.onLine) {
@@ -1801,45 +2291,14 @@ export default function App() {
     };
   }, []);
 
-  const handleRetryConnection = async () => {
-    if (isConnectionChecking) return;
-    setIsConnectionChecking(true);
-    setConnectionCheckLabel('正在检查本站页面服务；不会刷新页面或同步交易数据…');
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 5000);
-    try {
-      if (!navigator.onLine) {
-        throw new Error('browser-offline');
-      }
-      const response = await fetch(
-        `${window.location.origin}/?__connectivity_check=${Date.now()}`,
-        { method: 'HEAD', cache: 'no-store', credentials: 'same-origin', signal: controller.signal }
-      );
-      if (!response.ok) throw new Error(`site-http-${response.status}`);
-      setIsOnline(true);
-      setConnectionCheckLabel('本站页面服务可访问；库存、最终价格和支付状态仍未核验。');
-      notify('本站页面服务可访问；这不代表库存、价格或支付状态已更新');
-    } catch {
-      setIsOnline(false);
-      setConnectionCheckLabel('暂时无法确认本站服务可达；仍显示本机快照，实时状态不可核验。');
-      notify('本站连通性检查未通过；仍可阅读本机订单快照', 'warning');
-    } finally {
-      window.clearTimeout(timeoutId);
-      setIsConnectionChecking(false);
-    }
+  const handleRetryConnection = () => {
+    window.location.reload();
   };
 
   const switchTab = (nextTab: TabId) => {
     if (nextTab === activeTab) return;
-    if (activeTab === 'discover') {
-      try {
-        window.sessionStorage.setItem('yunqi.discover.scroll.v1', String(window.scrollY));
-        window.sessionStorage.setItem('yunqi.discover.scroll.preserve.v1', '1');
-      } catch {
-        // Discovery scroll restoration is optional when session storage is unavailable.
-      }
-    }
-    const prevIdx = TAB_ORDER.indexOf(prevTabRef.current);
+    prepareTabScrollRestore(nextTab);
+    const prevIdx = TAB_ORDER.indexOf(activeTabRef.current);
     const nextIdx = TAB_ORDER.indexOf(nextTab);
     setTabDirection(nextIdx >= prevIdx ? 1 : -1);
     prevTabRef.current = nextTab;
@@ -1851,8 +2310,8 @@ export default function App() {
     if (nextTab !== 'profile') {
       url.searchParams.delete('memory');
     }
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    triggerLoading(220);
+    window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    // 本地 Tab 切换无需强制假加载；Suspense 仅在懒加载真正等待时显示骨架。
     suppressTabFadeUntilRef.current = Date.now() + 500;
     scrollBurstTravelRef.current = 0;
     if (tabFadeResetTimerRef.current !== null) {
@@ -1869,8 +2328,46 @@ export default function App() {
     setIsTabBarHidden(false);
     setShowBackToTop(false);
     setIsDiscoverCompact(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    const targetTab = pendingTabScrollRestoreRef.current;
+    if (targetTab !== activeTab || isLoading) return;
+
+    const targetY = Math.max(0, tabScrollPositionsRef.current[targetTab] ?? 0);
+    let attempts = 0;
+    let animationFrame = 0;
+    let cancelled = false;
+
+    const restoreScroll = () => {
+      if (cancelled) return;
+      const maxScrollY = Math.max(
+        0,
+        document.documentElement.scrollHeight - window.innerHeight
+      );
+      if (targetY <= maxScrollY || attempts >= 90) {
+        const restoredY = Math.min(targetY, maxScrollY);
+        window.scrollTo({ top: restoredY, behavior: 'auto' });
+        tabScrollPositionsRef.current[targetTab] = restoredY;
+        lastScrollYRef.current = restoredY;
+        const compact = restoredY >= 64;
+        isDiscoverCompactRef.current = compact;
+        setIsDiscoverCompact(compact);
+        isTabBarHiddenRef.current = false;
+        setIsTabBarHidden(false);
+        pendingTabScrollRestoreRef.current = null;
+        return;
+      }
+      attempts += 1;
+      animationFrame = window.requestAnimationFrame(restoreScroll);
+    };
+
+    animationFrame = window.requestAnimationFrame(restoreScroll);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(animationFrame);
+    };
+  }, [activeTab, isLoading]);
 
   const openEnterpriseInProfile = () => {
     if (activeTab !== 'profile') {
@@ -1909,7 +2406,6 @@ export default function App() {
       else if (invoiceModalState) setInvoiceModalState(null);
       else if (qrModalOrderId !== undefined) setQrModalOrderId(undefined);
       else if (rescheduleConflictPrompt) setRescheduleConflictPrompt(null);
-      else if (pendingBookingReprice) setPendingBookingReprice(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -1928,15 +2424,24 @@ export default function App() {
     invoiceModalState,
     qrModalOrderId,
     rescheduleConflictPrompt,
-    pendingBookingReprice,
   ]);
 
   const handleSelectPackage = (
     pkg: PackageItem,
     preferredDate?: string,
-    bookedOrder?: BookingOrder,
-    preferredGuests?: string
+    bookedOrderOrGuests?: BookingOrder | string,
+    explicitGuests?: string,
+    initialTab: 'details' | 'reviews' = 'details'
   ) => {
+    const bookedOrder =
+      typeof bookedOrderOrGuests === 'object' && bookedOrderOrGuests !== null
+        ? bookedOrderOrGuests
+        : undefined;
+    const preferredGuests =
+      explicitGuests ??
+      (typeof bookedOrderOrGuests === 'string'
+        ? bookedOrderOrGuests
+        : undefined);
     setClickBoosts((prev) => recordPackageClickBoost(prev, pkg.id));
     setBrowsingHistory((prev) =>
       appendBrowsingHistory(prev, {
@@ -1949,8 +2454,9 @@ export default function App() {
       })
     );
     setSelectedPkgInitialDate(preferredDate ?? bookedOrder?.checkInDate);
-    setSelectedPkgInitialGuests(preferredGuests);
+    setSelectedPkgInitialGuests(preferredGuests ?? bookedOrder?.guests);
     setSelectedPkgBookingContext(bookedOrder ?? null);
+    setSelectedPkgInitialTab(initialTab);
     setSelectedPkg(pkg);
   };
 
@@ -2095,11 +2601,6 @@ export default function App() {
 
   const expireOrCancelOrder = (orderId: string, reasonLabel: string) => {
     const targetOrder = bookingsRef.current.find((o) => o.id === orderId);
-    if (getUnresolvedDemoPaymentAttempt(paymentAttemptsRef.current, orderId)) {
-      setCheckoutOrderId(orderId);
-      notify('该订单存在未决支付演练，已暂停自动关闭；先处理本地恢复状态', 'warning');
-      return;
-    }
     if (
       !targetOrder ||
       !BookingOrderLifecycle.canTransition(targetOrder.status, 'cancelled')
@@ -2116,7 +2617,6 @@ export default function App() {
           actor: reasonLabel.includes('超时') ? '超时调度器' : '用户操作',
           patch: {
             paymentExpiresAt: undefined,
-            paymentStatusUnknown: false,
             steps: wasPendingPayment
               ? order.steps.map((st) => ({
                   ...st,
@@ -2140,7 +2640,9 @@ export default function App() {
     if (wasPendingPayment && targetOrder.pointsUsed && targetOrder.pointsUsed > 0) {
       setPointsBalance((prev) => prev + targetOrder.pointsUsed!);
     }
-    setCheckoutOrderId((current) => (current === orderId ? null : current));
+    if (checkoutOrderId === orderId) {
+      setCheckoutOrderId(null);
+    }
     setNotifications((prev) =>
       prev.map((n) =>
         n.orderId === orderId && n.actionType === 'open_pay' && !n.read
@@ -2176,11 +2678,11 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (isStaticDemo) return;
     const checkExpiredPendingOrders = () => {
       const now = Date.now();
       const expired = bookingsRef.current.filter((b) =>
-        BookingOrderLifecycle.isDeadlineExpired(b, now) &&
-        !getUnresolvedDemoPaymentAttempt(paymentAttemptsRef.current, b.id)
+        BookingOrderLifecycle.isDeadlineExpired(b, now)
       );
       if (expired.length === 0) return;
       expired.forEach((o) =>
@@ -2214,7 +2716,6 @@ export default function App() {
     }
     setSelectedPkg(null);
     setSelectedPkgInitialDate(undefined);
-    setSelectedPkgInitialGuests(undefined);
     setSelectedPkgBookingContext(null);
 
     const orderId = `YQ-${checkInDate.replace(/-/g, '')}-${Math.floor(
@@ -2232,8 +2733,7 @@ export default function App() {
         guests,
         totalPrice: pricing.snapshot.finalPayable,
         status: 'pending_payment',
-        isDemoOrder: true,
-        paymentExpiresAt: nowMs + 15 * 60 * 1000,
+        paymentExpiresAt: isStaticDemo ? undefined : nowMs + 15 * 60 * 1000,
         qrPassCode: `YQ-LOCK-${orderId.slice(-4)}`,
         couponId: appliedCoupon?.id,
         couponTitle: appliedCoupon?.title,
@@ -2258,8 +2758,10 @@ export default function App() {
       },
       {
         nowMs,
-        reason: `已创建「${pkg.title}」演示待支付订单；房态待商家确认，未锁定真实库存`,
-        actor: '交易引擎',
+        reason: isStaticDemo
+          ? `创建本地演示订单「${pkg.title}」，未核验实际房态或价格`
+          : `已锁定「${pkg.title}」${checkInDate} 房态与优惠价，待 15 分钟内支付`,
+        actor: isStaticDemo ? '静态演示' : '交易引擎',
       }
     );
 
@@ -2268,7 +2770,9 @@ export default function App() {
       bookingCloseTimerRef.current = null;
       setGlobalSkeleton({
         variant: 'booking',
-        label: `正在生成「${pkg.title}」日期与人数演示估价...`,
+        label: isStaticDemo
+          ? `正在生成「${pkg.title}」本地演示订单...`
+          : `正在生成价格快照并锁定「${pkg.title}」房态...`,
       });
 
       globalSkeletonTimerRef.current = window.setTimeout(() => {
@@ -2298,16 +2802,29 @@ export default function App() {
         setFocusedOrderId(orderId);
         setGlobalSkeleton(null);
         globalSkeletonTimerRef.current = null;
-        setCheckoutOrderId(orderId);
+        if (isStaticDemo) {
+          switchTab('itinerary');
+        } else {
+          setCheckoutOrderId(orderId);
+        }
         pushNotification({
           category: 'trade',
-          title: `演示待确认订单：${pkg.title}`,
-          message: `已生成 ${checkInDate} 的费用预览（¥${pricing.snapshot.finalPayable.toLocaleString()}）；不会锁定真实房态，余量、最终价格与退改条款待商家确认。`,
+          title: isStaticDemo
+            ? `演示订单已生成：${pkg.title}`
+            : `待支付订单已锁价：${pkg.title}`,
+          message: isStaticDemo
+            ? '该订单仅保存在当前浏览器，未提交真实预订；示例价格与库存未经核验。'
+            : `已为您锁定 ${checkInDate} 房态与 ¥${pricing.snapshot.finalPayable.toLocaleString()} 优惠价，请在 15 分钟内完成支付。`,
           orderId,
-          actionType: 'open_pay',
-          actionLabel: '查看演示费用',
+          actionType: isStaticDemo ? 'open_itinerary' : 'open_pay',
+          actionLabel: isStaticDemo ? '查看演示订单' : '立即去支付',
         });
-        notify('演示订单已创建：不会锁定真实房态或扣款，请核对费用与条款');
+        notify(
+          isStaticDemo
+            ? '本地演示订单已生成，未提交真实预订或付款。'
+            : '订单已创建并锁价 15 分钟，请在收银台完成支付',
+          isStaticDemo ? 'warning' : 'default'
+        );
       }, 260);
     }, modalFadeMs);
   };
@@ -2343,83 +2860,13 @@ export default function App() {
     );
   };
 
-  const handlePrepareSafeDateReprice = () => {
-    if (!pendingBookingConflict) return;
-    const {
-      pkg,
-      guests,
-      pricing: previousPricing,
-      appliedCoupon: previousCoupon,
-      selectedTravelers,
-      report,
-    } = pendingBookingConflict;
-    const suggestedDate = report.recommendedSafeDate;
-    const dateOnlyPricing = computeCheckoutPricing({
-      pkg,
-      checkInDate: suggestedDate,
-      guestsLabel: guests,
-      availablePoints: pointsBalance,
-      usePoints: false,
-    });
-    let revisedCoupon: { id: string; title: string; discount: number } | undefined;
-    if (previousCoupon) {
-      const selected = coupons.find((coupon) => coupon.id === previousCoupon.id);
-      const selectedEval = selected
-        ? calculateCouponDiscount(
-            selected,
-            dateOnlyPricing.snapshot.dateAdjustedSubtotal,
-            pkg
-          )
-        : null;
-      if (selected && selectedEval?.eligible) {
-        revisedCoupon = {
-          id: selected.id,
-          title: selected.title,
-          discount: selectedEval.discount,
-        };
-      } else {
-        const alternative = findBestAvailableCoupon(
-          coupons,
-          dateOnlyPricing.snapshot.dateAdjustedSubtotal,
-          pkg
-        );
-        if (alternative) {
-          revisedCoupon = {
-            id: alternative.coupon.id,
-            title: alternative.coupon.title,
-            discount: alternative.discount,
-          };
-        }
-      }
-    }
-    const revisedPricing = computeCheckoutPricing({
-      pkg,
-      checkInDate: suggestedDate,
-      guestsLabel: guests,
-      couponDiscount: revisedCoupon?.discount ?? 0,
-      availablePoints: pointsBalance,
-      usePoints: previousPricing.snapshot.pointsUsed > 0,
-    });
-    setPendingBookingConflict(null);
-    setPendingBookingReprice({
-      pkg,
-      originalDate: pendingBookingConflict.checkInDate,
-      suggestedDate,
-      guests,
-      previousPricing,
-      revisedPricing,
-      previousCoupon,
-      revisedCoupon,
-      selectedTravelers,
-    });
-  };
-
   const handleConfirmPayment = (orderId: string, method: PaymentMethod) => {
-    const targetOrder = bookingsRef.current.find((o) => o.id === orderId);
-    if (getUnresolvedDemoPaymentAttempt(paymentAttemptsRef.current, orderId)) {
-      notify('该订单仍有未决支付演练，不能重复确认；请检查记录或先结束演练', 'warning');
+    if (isStaticDemo) {
+      notify('静态演示版未接入支付；没有扣款或启用订单。', 'warning');
+      setCheckoutOrderId(null);
       return;
     }
+    const targetOrder = bookingsRef.current.find((o) => o.id === orderId);
     if (
       !targetOrder ||
       !BookingOrderLifecycle.canTransition(targetOrder.status, 'active')
@@ -2444,13 +2891,12 @@ export default function App() {
 
     const transitionResult = BookingOrderLifecycle.transition(targetOrder, 'active', {
       nowMs,
-      actor: '本地演示流程',
-      reason: `演示确认完成（未发生真实扣款）；金额 ¥${targetOrder.totalPrice.toLocaleString()} 仅为估价，通码与服务节点仅作界面预览，仍待商家正式确认`,
+      actor: '支付网关',
+      reason: `实付 ¥${targetOrder.totalPrice.toLocaleString()} 成功，统一码 ${mintedPassCode} 与 ${targetOrder.steps.length} 张商户子券已签发`,
       patch: {
         paidAt,
         paymentMethod: method,
         paymentExpiresAt: undefined,
-        paymentStatusUnknown: false,
         qrPassCode: mintedPassCode,
         steps: targetOrder.steps.map((st, idx) => ({
           ...st,
@@ -2498,7 +2944,9 @@ export default function App() {
         method,
       });
     }
-    const prevIdx = TAB_ORDER.indexOf(prevTabRef.current);
+    prepareTabScrollRestore('itinerary');
+    tabScrollPositionsRef.current.itinerary = 0;
+    const prevIdx = TAB_ORDER.indexOf(activeTabRef.current);
     const nextIdx = TAB_ORDER.indexOf('itinerary');
     setTabDirection(nextIdx >= prevIdx ? 1 : -1);
     prevTabRef.current = 'itinerary';
@@ -2513,30 +2961,31 @@ export default function App() {
     }
     pushNotification({
       category: 'trade',
-      title: `演示流程已完成：${targetOrder.packageTitle}`,
-      message: `订单 ${orderId} 的演示流程已完成，未发生真实扣款。¥${targetOrder.totalPrice.toLocaleString()} 仅为估价；房态、最终价格及服务须由商家正式确认，演示通码不可用于实际核销。${
-        earned > 0 ? `积分 +${earned} 也为模拟值。` : ''
-      }`,
+      title: `支付成功：${targetOrder.packageTitle}`,
+      message: `订单 ${orderId} 已实付 ¥${targetOrder.totalPrice.toLocaleString()}，统一核销码 ${mintedPassCode} 已签发生效${
+        earned > 0 ? `，并返赠 +${earned} 会员积分` : ''
+      }。`,
       orderId,
       actionType: 'open_itinerary',
-      actionLabel: '查看演示行程',
+      actionLabel: '查看核销行程',
     });
     notify(
       earned > 0
-        ? `演示确认完成（未扣款）；通码与 +${earned} 积分仅为预览`
-        : '演示确认完成（未扣款）；凭证仅为预览，需商家确认'
+        ? `支付成功！已签发统一核销码，并返赠 +${earned} 会员积分`
+        : '支付成功！已生成全包统一核销码与商户子券'
     );
   };
 
   const handlePayLater = (orderId: string) => {
     setCheckoutOrderId(null);
-    const prevIdx = TAB_ORDER.indexOf(prevTabRef.current);
+    prepareTabScrollRestore('itinerary');
+    const prevIdx = TAB_ORDER.indexOf(activeTabRef.current);
     const nextIdx = TAB_ORDER.indexOf('itinerary');
     setTabDirection(nextIdx >= prevIdx ? 1 : -1);
     prevTabRef.current = 'itinerary';
     setActiveTab('itinerary');
     setFocusedOrderId(orderId);
-    notify('已保留本地演示待确认单 15 分钟（不占真实库存）；可在行程页继续查看费用演示');
+    notify('已为您保留待支付订单 15 分钟，可在行程页或个人中心随时继续支付');
   };
 
   const handleToggleStepVerified = (
@@ -2649,7 +3098,7 @@ export default function App() {
 
     if (!isOnline) {
       notify(
-        '断网核销仅记入本机演示状态；不验证商家凭证，也不会自动同步，请联网后由商家现场核验',
+        '离线状态：核销码验证已切换至本地离线缓存，恢复网络后自动同步',
         'warning'
       );
     }
@@ -2658,7 +3107,12 @@ export default function App() {
   const handleCancelOrder = (orderId: string) => {
     const targetOrder = bookingsRef.current.find((o) => o.id === orderId);
     if (targetOrder?.status === 'pending_payment') {
-      expireOrCancelOrder(orderId, '待支付订单已取消，锁定的优惠券与积分已退回');
+      expireOrCancelOrder(
+        orderId,
+        isStaticDemo
+          ? '已清除本机演示订单；仅回退当前浏览器内的样例券与积分记录'
+          : '待支付订单已取消，锁定的优惠券与积分已退回'
+      );
       return;
     }
     setRefundOrderId(orderId);
@@ -2728,7 +3182,7 @@ export default function App() {
       .map((s) => s.title);
 
     const record: OrderRefundRecord = {
-      refundId: `${targetOrder.isDemoOrder ? 'DEMO-RF' : 'RF'}-${orderId.slice(-4)}-${Math.floor(100 + Math.random() * 899)}`,
+      refundId: `RF-${orderId.slice(-4)}-${Math.floor(100 + Math.random() * 899)}`,
       reason: payload.reason,
       stage: payload.disputedStepIds.length > 0 ? 'disputed' : 'reviewing',
       mode: quote.mode,
@@ -2758,10 +3212,9 @@ export default function App() {
           return { ...st, voucherStatus: 'used' as const };
         });
         const result = BookingOrderLifecycle.transition(order, 'refunding', {
-          actor: targetOrder.isDemoOrder ? '本地演示' : '售后中心',
-          reason: targetOrder.isDemoOrder
-            ? `本地演示售后流程已启动：${payload.reason}`
-            : payload.disputedStepIds.length > 0
+          actor: '售后中心',
+          reason:
+            payload.disputedStepIds.length > 0
               ? `发起争议仲裁与售后退款（冻结 ${payload.disputedStepIds.length} 项子券）`
               : `发起售后退款申请：${payload.reason}`,
           patch: {
@@ -2774,22 +3227,17 @@ export default function App() {
     );
     pushNotification({
       category: 'trade',
-      title: targetOrder.isDemoOrder
-        ? `演示售后流程已启动：${targetOrder.packageTitle}`
-        : payload.disputedStepIds.length > 0
+      title:
+        payload.disputedStepIds.length > 0
           ? `已立案争议仲裁：${targetOrder.packageTitle}`
           : `退款申请已受理：${targetOrder.packageTitle}`,
-      message: targetOrder.isDemoOrder
-        ? `演示编号 ${record.refundId}；模拟金额 ¥${quote.estimatedRefundAmount.toLocaleString()}，不会产生真实退款。`
-        : `退款单号 ${record.refundId}，预计原路退回 ¥${quote.estimatedRefundAmount.toLocaleString()}。`,
+      message: `退款单号 ${record.refundId}，预计原路退回 ¥${quote.estimatedRefundAmount.toLocaleString()}。`,
       orderId,
       actionType: 'open_refund',
-      actionLabel: targetOrder.isDemoOrder ? '查看演示进度' : '查看退款进度',
+      actionLabel: '查看退款进度',
     });
     notify(
-      targetOrder.isDemoOrder
-        ? `已启动本地售后演示，模拟金额 ¥${quote.estimatedRefundAmount.toLocaleString()}；不会发生真实退款`
-        : payload.disputedStepIds.length > 0
+      payload.disputedStepIds.length > 0
         ? `已提交争议仲裁与售后申请（冻结 ${payload.disputedStepIds.length} 项子券，预退 ¥${quote.estimatedRefundAmount.toLocaleString()}）`
         : `退款申请已受理，预计退回 ¥${quote.estimatedRefundAmount.toLocaleString()}`
     );
@@ -2800,12 +3248,7 @@ export default function App() {
     if (!targetOrder || targetOrder.status !== 'refunding') return;
     const rec = targetOrder.refundRecord;
     if (rec && (rec.stage === 'processing' || rec.stage === 'credited')) {
-      notify(
-        targetOrder.isDemoOrder
-          ? '演示流程已进入后续阶段，当前演示设置不可撤回'
-          : '退款已进入原路打款清算阶段，当前不可撤回取消',
-        'warning'
-      );
+      notify('退款已进入原路打款清算阶段，当前不可撤回取消', 'warning');
       return;
     }
     setBookings((prev) =>
@@ -2815,10 +3258,8 @@ export default function App() {
           order.steps.length > 0 && order.steps.every((s) => s.verified);
         const restoredStatus = allVerified ? 'completed' : 'active';
         const result = BookingOrderLifecycle.transition(order, restoredStatus, {
-          actor: order.isDemoOrder ? '本地演示' : '用户操作',
-          reason: order.isDemoOrder
-            ? '已撤回本地售后演示，恢复此前的演示行程状态'
-            : '撤回退款申请，子券解冻并恢复履约状态',
+          actor: '用户操作',
+          reason: '撤回退款申请，子券解冻并恢复履约状态',
           patch: {
             refundRecord: undefined,
             steps: order.steps.map((st) => ({
@@ -2840,21 +3281,13 @@ export default function App() {
     );
     pushNotification({
       category: 'itinerary',
-      title: targetOrder.isDemoOrder
-        ? `已撤回演示售后流程：${targetOrder.packageTitle}`
-        : `已撤回退款恢复出行：${targetOrder.packageTitle}`,
-      message: targetOrder.isDemoOrder
-        ? '已恢复此前的本地演示行程状态；不会影响真实订单或凭证。'
-        : '子券已解冻并恢复正常核销权限，祝您旅途愉快。',
+      title: `已撤回退款恢复出行：${targetOrder?.packageTitle ?? orderId}`,
+      message: '子券已解冻并恢复正常核销权限，祝您旅途愉快。',
       orderId,
       actionType: 'open_itinerary',
       actionLabel: '返回行程',
     });
-    notify(
-      targetOrder.isDemoOrder
-        ? '已撤回本地售后演示，恢复此前的演示行程状态'
-        : '已撤回退款申请，子券已解冻并恢复正常出行核销'
-    );
+    notify('已撤回退款申请，子券已解冻并恢复正常出行核销');
   };
 
   const handleAdvanceRefund = (orderId: string) => {
@@ -2880,21 +3313,13 @@ export default function App() {
       );
       pushNotification({
         category: 'trade',
-        title: targetOrder.isDemoOrder
-          ? `演示售后流程进入下一阶段：${targetOrder.packageTitle}`
-          : `退款复核通过进入打款：${targetOrder.packageTitle}`,
-        message: targetOrder.isDemoOrder
-          ? `演示编号 ${rec.refundId}；模拟金额 ¥${rec.estimatedRefundAmount.toLocaleString()}，不会实际打款。`
-          : `退款单 ${rec.refundId} 已进入原路打款清算，预计退回 ¥${rec.estimatedRefundAmount.toLocaleString()}。`,
+        title: `退款复核通过进入打款：${targetOrder.packageTitle}`,
+        message: `退款单 ${rec.refundId} 已进入原路打款清算，预计退回 ¥${rec.estimatedRefundAmount.toLocaleString()}。`,
         orderId,
         actionType: 'open_refund',
-        actionLabel: targetOrder.isDemoOrder ? '查看演示进度' : '追踪打款进度',
+        actionLabel: '追踪打款进度',
       });
-      notify(
-        targetOrder.isDemoOrder
-          ? '本地售后演示已推进至下一阶段；不会进行真实打款'
-          : '平台与商户复核通过，已进入原路打款清算阶段'
-      );
+      notify('平台与商户复核通过，已进入原路打款清算阶段');
       return;
     }
 
@@ -2911,21 +3336,19 @@ export default function App() {
         status: 'refunded',
         refundRecord: nextRefundedRecord,
       };
-      const shouldVoidInvoice = !targetOrder.isDemoOrder && Boolean(
+      const shouldVoidInvoice = Boolean(
         targetOrder.invoiceRecord &&
           !getOrderInvoiceableInfo(simulatedOrder).eligible
       );
 
       setBookings((prev) =>
         prev.map((order) => {
-        if (order.id !== orderId || !order.refundRecord) return order;
-        const result = BookingOrderLifecycle.transition(order, 'refunded', {
-            actor: order.isDemoOrder ? '本地演示' : '清算系统',
-            reason: order.isDemoOrder
-              ? `本地售后演示流程结束（模拟金额 ¥${rec.estimatedRefundAmount.toLocaleString()}，未发生真实退款）`
-              : `退款 ¥${rec.estimatedRefundAmount.toLocaleString()} 已原路到账闭环${
-                shouldVoidInvoice ? '，原电子发票已自动冲红作废' : ''
-              }`,
+          if (order.id !== orderId || !order.refundRecord) return order;
+          const result = BookingOrderLifecycle.transition(order, 'refunded', {
+            actor: '清算系统',
+            reason: `退款 ¥${rec.estimatedRefundAmount.toLocaleString()} 已原路到账闭环${
+              shouldVoidInvoice ? '，原电子发票已自动冲红作废' : ''
+            }`,
             patch: {
               steps: order.steps.map((st) =>
                 !st.verified || disputedSet.has(st.id)
@@ -2936,7 +3359,7 @@ export default function App() {
                 ...order.refundRecord,
                 stage: 'credited',
                 updatedAt: nowIso,
-                creditedAt: order.isDemoOrder ? undefined : nowIso,
+                creditedAt: nowIso,
               },
               invoiceRecord:
                 shouldVoidInvoice && order.invoiceRecord
@@ -2948,7 +3371,7 @@ export default function App() {
         })
       );
 
-      if (!targetOrder.isDemoOrder && rec.returnedCouponTitle && targetOrder.couponId) {
+      if (rec.returnedCouponTitle && targetOrder.couponId) {
         setCoupons((prev) =>
           prev.map((c) =>
             c.id === targetOrder.couponId
@@ -2959,7 +3382,7 @@ export default function App() {
       }
 
       const netPointsDelta = rec.returnedPoints - rec.deductedEarnedPoints;
-      if (!targetOrder.isDemoOrder && netPointsDelta !== 0) {
+      if (netPointsDelta !== 0) {
         setPointsBalance((prev) => Math.max(0, prev + netPointsDelta));
       }
 
@@ -2973,24 +3396,18 @@ export default function App() {
 
       pushNotification({
         category: 'trade',
-        title: targetOrder.isDemoOrder
-          ? `演示售后流程已结束：${targetOrder.packageTitle}`
-          : `退款已原路到账 ¥${rec.estimatedRefundAmount.toLocaleString()}`,
-        message: targetOrder.isDemoOrder
-          ? `模拟金额 ¥${rec.estimatedRefundAmount.toLocaleString()}；未发生真实退款、打款或凭证核销。`
-          : `订单 ${targetOrder.packageTitle} 售后已闭环${
-            rec.returnedCouponTitle ? `，「${rec.returnedCouponTitle}」已退回卡包` : ''
-          }${shouldVoidInvoice ? '，原电子发票已自动冲红作废' : ''}。`,
+        title: `退款已原路到账 ¥${rec.estimatedRefundAmount.toLocaleString()}`,
+        message: `订单 ${targetOrder.packageTitle} 售后已闭环${
+          rec.returnedCouponTitle ? `，「${rec.returnedCouponTitle}」已退回卡包` : ''
+        }${shouldVoidInvoice ? '，原电子发票已自动冲红作废' : ''}。`,
         orderId,
         actionType: 'open_refund',
-        actionLabel: targetOrder.isDemoOrder ? '查看演示明细' : '查看退款明细',
+        actionLabel: '查看退款明细',
       });
       notify(
-        targetOrder.isDemoOrder
-          ? `本地售后演示流程已结束：模拟金额 ¥${rec.estimatedRefundAmount.toLocaleString()}；未发生真实退款`
-          : `退款 ¥${rec.estimatedRefundAmount.toLocaleString()} 已原路到账${
-            rec.returnedCouponTitle ? '，优惠券已退回卡包' : ''
-          }${shouldVoidInvoice ? '，原发票已冲红' : ''}`
+        `退款 ¥${rec.estimatedRefundAmount.toLocaleString()} 已原路到账${
+          rec.returnedCouponTitle ? '，优惠券已退回卡包' : ''
+        }${shouldVoidInvoice ? '，原发票已冲红' : ''}`
       );
     }
   };
@@ -3191,24 +3608,55 @@ export default function App() {
     applyReschedule(orderId, stepId, newDate, newTime);
   };
 
+  const awardReviewBonusForPackage = (packageId: string): boolean => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const current = rewardedReviewPackagesRef.current;
+      if (current.includes(packageId)) return false;
+      const next = [...current, packageId];
+      setRewardedReviewPackages(next);
+      window.localStorage.setItem(
+        REVIEW_REWARDED_PKGS_STORAGE_KEY,
+        JSON.stringify(next)
+      );
+      setPointsBalance((prev) => prev + 30);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const handleSubmitOrderReview = (orderId: string, review: BookingReview) => {
     const targetOrder = bookingsRef.current.find((o) => o.id === orderId);
-    if (!targetOrder || targetOrder.status !== 'completed') {
-      notify('仅已完成的行程/订单可保存评价草稿。', 'warning');
-      return false;
-    }
-    const saved = saveLocalOrderReviewDraft(orderId, review);
-    if (!saved) {
-      notify('浏览器未能保存本机草稿；内容尚未发布，请稍后重试。', 'warning');
-      return false;
-    }
+    const pulseTheme: ThemeKey | 'neutral' = targetOrder?.theme ?? appTheme;
+    const isFirstOrderReview = Boolean(targetOrder && !targetOrder.review);
+
+    setBookings((prev) =>
+      prev.map((order) => {
+        if (order.id !== orderId) return order;
+        if (
+          order.status !== 'completed' &&
+          BookingOrderLifecycle.canTransition(order.status, 'completed')
+        ) {
+          return BookingOrderLifecycle.transition(order, 'completed', {
+            actor: '度假旅客',
+            reason: `提交 ${review.rating}.0 星度假评价，行程正式完结归档`,
+            patch: { review },
+          }).order;
+        }
+        return {
+          ...order,
+          review,
+        };
+      })
+    );
 
     if (reviewFeedbackTimerRef.current !== null) {
       window.clearTimeout(reviewFeedbackTimerRef.current);
     }
     setReviewFeedbackPulse({
       id: Date.now(),
-      theme: targetOrder.theme ?? appTheme,
+      theme: pulseTheme,
       rating: review.rating,
     });
     reviewFeedbackTimerRef.current = window.setTimeout(() => {
@@ -3216,8 +3664,69 @@ export default function App() {
       setReviewFeedbackPulse(null);
     }, powerSavingMode ? 320 : 1450);
 
-    notify('本机评价草稿已保存；尚未发布，也未发送给商家。');
-    return true;
+    const grantedBonus =
+      isFirstOrderReview && targetOrder
+        ? awardReviewBonusForPackage(targetOrder.packageId)
+        : false;
+    notify(
+      grantedBonus
+        ? '评价已提交并同步榜单 · 赠送 +30 云栖积分'
+        : '评价已提交，您的度假偏好与推荐榜单已同步更新'
+    );
+  };
+
+  const handleSyncDirectReview = (review: PackageReviewItem) => {
+    const completedUnreviewed = bookingsRef.current.find(
+      (b) =>
+        b.packageId === review.packageId &&
+        b.status !== 'cancelled' &&
+        isOrderCompleted(b) &&
+        !b.review
+    );
+    if (completedUnreviewed) {
+      const syncedReview: BookingReview = {
+        rating: review.rating,
+        comment: review.comment,
+        tags: review.aspectTags,
+        dimensions: {
+          service: review.dimensions.service,
+          environment: review.dimensions.environment,
+          transport: review.dimensions.transport ?? review.dimensions.service,
+          facilities: review.dimensions.facilities,
+        },
+        companionType: review.companionType,
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
+      setBookings((prev) =>
+        prev.map((order) => {
+          if (order.id !== completedUnreviewed.id) return order;
+          if (
+            order.status !== 'completed' &&
+            BookingOrderLifecycle.canTransition(order.status, 'completed')
+          ) {
+            return BookingOrderLifecycle.transition(order, 'completed', {
+              actor: '度假旅客',
+              reason: `详情页评价同步回写 ${review.rating}.0 星，行程完结归档`,
+              patch: { review: syncedReview },
+            }).order;
+          }
+          return { ...order, review: syncedReview };
+        })
+      );
+    }
+    const grantedBonus = awardReviewBonusForPackage(review.packageId);
+    if (grantedBonus) {
+      notify('评价已同步全站评分 · 赠送 +30 云栖积分');
+    }
+    const activeUser = firebaseUserRef.current;
+    if (activeUser && cloudHydratedUidRef.current === activeUser.uid) {
+      void publishPublicPackageReviewToCloud(activeUser.uid, review).catch(
+        (err) =>
+          setAsyncCloudError(
+            err instanceof Error ? err : new Error(String(err))
+          )
+      );
+    }
   };
 
   const handleAddOrderPhoto = (orderId: string, photo: OrderMemoryPhoto) => {
@@ -3348,6 +3857,10 @@ export default function App() {
       `${urlObj.pathname}${urlObj.search}${urlObj.hash}`
     );
 
+    prepareTabScrollRestore('itinerary');
+    const prevIdx = TAB_ORDER.indexOf(activeTabRef.current);
+    const nextIdx = TAB_ORDER.indexOf('itinerary');
+    setTabDirection(nextIdx >= prevIdx ? 1 : -1);
     prevTabRef.current = 'itinerary';
     setActiveTab('itinerary');
     setFocusedOrderId(session.orderId);
@@ -3395,7 +3908,7 @@ export default function App() {
 
   const handlePublishStory = (story: GuestStory) => {
     setStories((prev) => [story, ...prev]);
-    notify('游记已加入本机演示信息流；仅当前会话可见，未上传。');
+    notify('游记已发布到「他们去过」');
   };
 
   const activeBookingCount = bookings.filter((b) => b.status === 'active').length;
@@ -3409,9 +3922,6 @@ export default function App() {
         : null,
     [checkoutOrderId, bookings]
   );
-  const activeCheckoutPaymentAttempt = activeCheckoutOrder
-    ? getUnresolvedDemoPaymentAttempt(paymentAttempts, activeCheckoutOrder.id)
-    : undefined;
   const activeRefundOrder = useMemo(
     () =>
       refundOrderId
@@ -3591,7 +4101,9 @@ export default function App() {
       note: payload.note,
       status: 'in_progress',
       scheduledTime: payload.scheduledTime ?? reply.scheduledTime,
-      dispatchSummary: reply.dispatchSummary,
+      dispatchSummary: isStaticDemo
+        ? '本机演示记录 · 未联系商家或安排真实服务'
+        : reply.dispatchSummary,
       createdAt: nowIso,
       updatedAt: nowIso,
       messages: [
@@ -3604,9 +4116,11 @@ export default function App() {
         {
           id: `bm-b-${Date.now() + 1}`,
           sender: 'butler',
-          text: reply.replyText,
+          text: isStaticDemo
+            ? `${reply.replyText}\n\n静态演示：这条请求仅保存在本机，尚未联系商家或安排真实服务。`
+            : reply.replyText,
           createdAt: new Date(Date.now() + 1000).toISOString(),
-          tag: '正在安排调度',
+          tag: isStaticDemo ? '本机演示记录' : '正在安排调度',
           emotion:
             payload.category === 'dining'
               ? 'warm'
@@ -3630,13 +4144,21 @@ export default function App() {
     setButlerRequests((prev) => [newRequest, ...prev].slice(0, 30));
     pushNotification({
       category: 'itinerary',
-      title: `管家 ${butler.name} 已接单：${payload.title}`,
-      message: reply.dispatchSummary,
+      title: isStaticDemo
+        ? `演示服务请求已保存：${payload.title}`
+        : `管家 ${butler.name} 已接单：${payload.title}`,
+      message: isStaticDemo
+        ? '仅保存在本机演示数据中；未联系商家或安排真实服务。'
+        : reply.dispatchSummary,
       orderId: targetOrder?.id,
       actionType: 'open_butler',
-      actionLabel: '查看管家进度',
+      actionLabel: isStaticDemo ? '查看演示记录' : '查看管家进度',
     });
-    notify(`已派单给驻地管家 ${butler.name}：${reply.dispatchSummary}`);
+    notify(
+      isStaticDemo
+        ? '演示请求已保存到本机；未联系商家或安排真实服务。'
+        : `已派单给驻地管家 ${butler.name}：${reply.dispatchSummary}`
+    );
 
     // 异步调用服务端 Gemini API 获取目的地实时天气、交通状况分析与应对建议
     void fetchButlerServiceAdvisory({
@@ -3747,7 +4269,9 @@ export default function App() {
         return {
           ...req,
           status: req.status === 'accepted' ? 'in_progress' : req.status,
-          dispatchSummary: followUp.dispatchSummary,
+          dispatchSummary: isStaticDemo
+            ? '本机演示记录 · 未联系商家或安排真实服务'
+            : followUp.dispatchSummary,
           updatedAt: nowIso,
           messages: [
             ...req.messages,
@@ -3760,9 +4284,11 @@ export default function App() {
             {
               id: `bm-b-${Date.now() + 1}`,
               sender: 'butler',
-              text: followUp.replyText,
+              text: isStaticDemo
+                ? `${followUp.replyText}\n\n静态演示：建议仅作参考，未向商家发送或安排实际服务。`
+                : followUp.replyText,
               createdAt: new Date(Date.now() + 900).toISOString(),
-              tag: '管家实时回复',
+              tag: isStaticDemo ? '本机演示回复' : '管家实时回复',
               emotion:
                 target.category === 'dining'
                   ? 'warm'
@@ -3780,9 +4306,14 @@ export default function App() {
         };
       })
     );
-    notify(`管家 ${butler.name} 已回复您的补充需求`);
+    notify(
+      isStaticDemo
+        ? '演示管家已在本机生成参考回复，未向商家发送需求。'
+        : `管家 ${butler.name} 已回复您的补充需求`
+    );
 
     if (
+      !isStaticDemo &&
       /天气|雨|交通|路况|车|接驳|怎么去|几点|路线|建议|风|降温/.test(text)
     ) {
       void fetchButlerServiceAdvisory({
@@ -3837,7 +4368,9 @@ export default function App() {
     const nowIso = new Date().toISOString();
     const statusLabel = BUTLER_STATUS_META[status].label;
     const autoNote =
-      status === 'ready'
+      isStaticDemo
+        ? `演示状态已切换为「${statusLabel}」。此操作仅更新本机样例记录，不代表商家已确认或服务已履约。`
+        : status === 'ready'
         ? `您的「${target.title}」已全部安排妥当，服务车队与合作点位均已就位，届时直接出示核销码即可。`
         : status === 'completed'
         ? `本次管家服务已确认完成，祝您在${target.destination}度假愉快！`
@@ -3853,7 +4386,9 @@ export default function App() {
           status,
           updatedAt: nowIso,
           dispatchSummary:
-            status === 'ready'
+            isStaticDemo
+              ? `本机演示状态：${statusLabel} · 未发生真实服务履约`
+              : status === 'ready'
               ? `${req.destination}现场点位已就绪`
               : status === 'completed'
               ? '已确认履约完成'
@@ -3893,14 +4428,20 @@ export default function App() {
     if (status === 'ready') {
       pushNotification({
         category: 'itinerary',
-        title: `管家安排已就绪：${target.title}`,
+        title: isStaticDemo
+          ? `演示状态已更新：${target.title}`
+          : `管家安排已就绪：${target.title}`,
         message: autoNote,
         orderId: target.orderId,
         actionType: 'open_butler',
         actionLabel: '查看管家详情',
       });
     }
-    notify(`${target.title}：${statusLabel}`);
+    notify(
+      isStaticDemo
+        ? `${target.title}：已更新本机演示状态，未发生真实服务履约。`
+        : `${target.title}：${statusLabel}`
+    );
   };
 
   const handleNotificationAction = (item: AppNotification) => {
@@ -3912,7 +4453,7 @@ export default function App() {
     switch (item.actionType) {
       case 'open_pay': {
         if (linkedOrder && linkedOrder.status === 'pending_payment') {
-          setCheckoutOrderId(linkedOrder.id);
+          openPayModal(linkedOrder.id);
         } else {
           if (linkedOrder) setFocusedOrderId(linkedOrder.id);
           switchTab('itinerary');
@@ -3927,7 +4468,7 @@ export default function App() {
           linkedOrder &&
           (linkedOrder.status === 'refunding' || linkedOrder.status === 'refunded')
         ) {
-          setRefundOrderId(linkedOrder.id);
+          openRefundModal(linkedOrder.id);
         } else if (linkedOrder) {
           setFocusedOrderId(linkedOrder.id);
           switchTab('itinerary');
@@ -3937,7 +4478,7 @@ export default function App() {
         }
         break;
       case 'open_invoice':
-        setInvoiceModalState({ orderId: linkedOrder ? linkedOrder.id : null });
+        openInvoiceModal(linkedOrder ? linkedOrder.id : null);
         break;
       case 'open_butler':
         setButlerModalState({ orderId: linkedOrder ? linkedOrder.id : null });
@@ -3975,25 +4516,124 @@ export default function App() {
       paymentSuccessOrder ||
       qrModalOrderId !== undefined ||
       rescheduleConflictPrompt ||
-      pendingBookingConflict ||
-      pendingBookingReprice
+      pendingBookingConflict
   );
 
-  const activeButlerCount = useMemo(() => {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    return butlerRequests.filter((r) => {
-      if (r.status === 'completed' || r.status === 'cancelled') return false;
-      const linkedOrder = r.orderId
-        ? bookings.find((booking) => booking.id === r.orderId)
-        : undefined;
-      if (!linkedOrder) return true;
-      const checkInDay = new Date(`${linkedOrder.checkInDate}T00:00:00`);
-      return Number.isNaN(checkInDay.getTime()) || checkInDay >= todayStart;
-    }).length;
-  }, [bookings, butlerRequests]);
+  const activeButlerCount = useMemo(
+    () =>
+      butlerRequests.filter(
+        (r) => r.status !== 'completed' && r.status !== 'cancelled'
+      ).length,
+    [butlerRequests]
+  );
 
-  // 原型模式仅命中本机天气缓存；未命中时使用季候参考，不请求在线天气服务。
+  // 服务履约期判定：存在进行中管家工单，或存在生效履约中/售后中的订单
+  const isInServiceFulfillmentPeriod = useMemo(
+    () =>
+      !isStaticDemo &&
+      (activeButlerCount > 0 ||
+        bookings.some(
+          (b) => b.status === 'active' || b.status === 'refunding'
+        )),
+    [activeButlerCount, bookings]
+  );
+
+  // 智能管家「低功耗待机」状态：非服务履约期且用户超过 10 分钟无交互时自动半透明化并缩小 20%，点击或滑动即恢复常态
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const clearIdleTimer = () => {
+      if (butlerIdleTimerRef.current !== null) {
+        window.clearTimeout(butlerIdleTimerRef.current);
+        butlerIdleTimerRef.current = null;
+      }
+    };
+
+    const canEnterStandbyNow = () =>
+      !isInServiceFulfillmentPeriod &&
+      !anyModalOpen &&
+      !globalSkeleton &&
+      !isButlerDragging &&
+      !isButlerHolding &&
+      !floatingButlerReaction;
+
+    const scheduleIdleStandby = () => {
+      clearIdleTimer();
+      if (!canEnterStandbyNow()) return;
+      const elapsed = Date.now() - butlerLastInteractionAtRef.current;
+      const remaining = Math.max(0, BUTLER_IDLE_STANDBY_MS - elapsed);
+      butlerIdleTimerRef.current = window.setTimeout(() => {
+        butlerIdleTimerRef.current = null;
+        if (canEnterStandbyNow()) {
+          setIsButlerStandby(true);
+        }
+      }, remaining);
+    };
+
+    const markUserActive = () => {
+      butlerLastInteractionAtRef.current = Date.now();
+      setIsButlerStandby((prev) => (prev ? false : prev));
+      scheduleIdleStandby();
+    };
+
+    wakeButlerFromStandbyRef.current = markUserActive;
+
+    if (!canEnterStandbyNow()) {
+      clearIdleTimer();
+      setIsButlerStandby(false);
+      return;
+    }
+
+    let lastThrottleAt = 0;
+    const handlePassiveInteraction = () => {
+      const now = Date.now();
+      if (now - lastThrottleAt < 250) return;
+      lastThrottleAt = now;
+      markUserActive();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (
+        canEnterStandbyNow() &&
+        Date.now() - butlerLastInteractionAtRef.current >= BUTLER_IDLE_STANDBY_MS
+      ) {
+        setIsButlerStandby(true);
+      } else {
+        scheduleIdleStandby();
+      }
+    };
+
+    scheduleIdleStandby();
+
+    window.addEventListener('pointerdown', markUserActive, { passive: true });
+    window.addEventListener('touchstart', markUserActive, { passive: true });
+    window.addEventListener('touchmove', handlePassiveInteraction, { passive: true });
+    window.addEventListener('wheel', handlePassiveInteraction, { passive: true });
+    window.addEventListener('scroll', handlePassiveInteraction, { passive: true });
+    window.addEventListener('keydown', markUserActive);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearIdleTimer();
+      window.removeEventListener('pointerdown', markUserActive);
+      window.removeEventListener('touchstart', markUserActive);
+      window.removeEventListener('touchmove', handlePassiveInteraction);
+      window.removeEventListener('wheel', handlePassiveInteraction);
+      window.removeEventListener('scroll', handlePassiveInteraction);
+      window.removeEventListener('keydown', markUserActive);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [
+    isInServiceFulfillmentPeriod,
+    anyModalOpen,
+    globalSkeleton,
+    isButlerDragging,
+    isButlerHolding,
+    floatingButlerReaction,
+  ]);
+
+  // 后台轻量化同步在途订单实时气象，以便管家边缘状态预览气泡即时感知极端天气
   useEffect(() => {
     if (!isOnline || powerSavingMode) return;
     const activeDests = Array.from(
@@ -4025,25 +4665,146 @@ export default function App() {
     };
   }, [bookings, isOnline, powerSavingMode]);
 
-  const butlerStatusPreview = useMemo(
-    () => resolveButlerStatusPreview(bookings, butlerRequests),
+  const butlerStatusPreviewCandidates = useMemo(
+    () => resolveButlerStatusPreviewCandidates(bookings, butlerRequests),
     [bookings, butlerRequests, butlerWeatherTick]
   );
 
-  const visibleButlerStatusPreview =
-    butlerStatusPreview &&
-    butlerStatusPreview.key !== dismissedButlerPreviewKey
-      ? butlerStatusPreview
-      : null;
+  const visibleButlerStatusPreviews = useMemo(
+    () =>
+      butlerStatusPreviewCandidates.filter(
+        (cand) => !dismissedButlerPreviewKeys.includes(cand.key)
+      ),
+    [butlerStatusPreviewCandidates, dismissedButlerPreviewKeys]
+  );
 
-  const activeReactionConfig = useMemo(() => {
-    if (!activeButlerReaction) return null;
-    return (
-      BUTLER_REACTION_CONFIGS.find(
-        (c) => c.id === activeButlerReaction.kind
-      ) ?? BUTLER_REACTION_CONFIGS[0]
+  const hasBottomButlerProgressBar =
+    !isStaticDemo &&
+    !anyModalOpen &&
+    !globalSkeleton &&
+    !isTabBarHidden &&
+    visibleButlerStatusPreviews.length > 0;
+  hasBottomButlerBarRef.current = hasBottomButlerProgressBar;
+
+  const clampFloatingBubbleIntoParentBounds = () => {
+    const bubbleEl = butlerReactionBubbleRef.current;
+    const parentEl = butlerParentContainerRef.current;
+    if (!bubbleEl) return;
+    const parentBounds = getButlerParentBounds(parentEl);
+    const bubbleRect = bubbleEl.getBoundingClientRect();
+    const minLeft = parentBounds.left + 8;
+    const maxRight = parentBounds.right - 8;
+    const minTop = Math.max(68, parentBounds.top + 8);
+    const maxBottom = parentBounds.bottom - 76;
+
+    let deltaX = 0;
+    if (bubbleRect.left < minLeft) {
+      deltaX = minLeft - bubbleRect.left;
+    } else if (bubbleRect.right > maxRight) {
+      deltaX = maxRight - bubbleRect.right;
+    }
+
+    let deltaY = 0;
+    if (bubbleRect.top < minTop) {
+      deltaY = minTop - bubbleRect.top;
+    } else if (bubbleRect.bottom > maxBottom) {
+      deltaY = maxBottom - bubbleRect.bottom;
+    }
+
+    const nextX = butlerBubbleOffsetX.get() + deltaX;
+    const nextY = butlerBubbleOffsetY.get() + deltaY;
+
+    if (deltaX !== 0 || deltaY !== 0) {
+      if (powerSavingMode) {
+        butlerBubbleOffsetX.set(nextX);
+        butlerBubbleOffsetY.set(nextY);
+      } else {
+        animate(butlerBubbleOffsetX, nextX, APPLE_SPRING_BOUNCY);
+        animate(butlerBubbleOffsetY, nextY, APPLE_SPRING_BOUNCY);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!floatingButlerReaction) {
+      butlerBubbleOffsetX.set(0);
+      butlerBubbleOffsetY.set(0);
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      clampFloatingBubbleIntoParentBounds();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [floatingButlerReaction, butlerFloatingPos.side, butlerFloatingPos.yRatio]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || isButlerDragging) return;
+    const target = computeButlerSnappedCoords(
+      butlerFloatingPos.side,
+      butlerFloatingPos.yRatio,
+      isButlerEdgeDocked,
+      hasBottomButlerProgressBar,
+      butlerParentContainerRef.current
     );
-  }, [activeButlerReaction]);
+    if (powerSavingMode) {
+      butlerPosX.set(target.x);
+      butlerPosY.set(target.y);
+    } else {
+      animate(butlerPosX, target.x, APPLE_SPRING_SNAPPY);
+      animate(butlerPosY, target.y, APPLE_SPRING_SNAPPY);
+    }
+  }, [
+    butlerFloatingPos.side,
+    butlerFloatingPos.yRatio,
+    isButlerEdgeDocked,
+    isButlerDragging,
+    hasBottomButlerProgressBar,
+    powerSavingMode,
+    butlerPosX,
+    butlerPosY,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncToParentBounds = () => {
+      if (butlerDragSessionRef.current?.dragging) return;
+      const target = computeButlerSnappedCoords(
+        butlerFloatingPos.side,
+        butlerFloatingPos.yRatio,
+        isButlerEdgeDocked,
+        hasBottomButlerBarRef.current,
+        butlerParentContainerRef.current
+      );
+      if (powerSavingMode) {
+        butlerPosX.set(target.x);
+        butlerPosY.set(target.y);
+      } else {
+        animate(butlerPosX, target.x, APPLE_SPRING_BOUNCY);
+        animate(butlerPosY, target.y, APPLE_SPRING_BOUNCY);
+      }
+      clampFloatingBubbleIntoParentBounds();
+    };
+    syncToParentBounds();
+    window.addEventListener('resize', syncToParentBounds);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && butlerParentContainerRef.current) {
+      ro = new ResizeObserver(syncToParentBounds);
+      ro.observe(butlerParentContainerRef.current);
+    }
+    return () => {
+      window.removeEventListener('resize', syncToParentBounds);
+      ro?.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    butlerFloatingPos.side,
+    butlerFloatingPos.yRatio,
+    isButlerEdgeDocked,
+    powerSavingMode,
+    butlerPosX,
+    butlerPosY,
+  ]);
 
   const handleJumpButlerStatusPreview = (item: ButlerStatusPreviewItem) => {
     setIsButlerEdgeDocked(false);
@@ -4126,6 +4887,41 @@ export default function App() {
   };
 
   const handleApplyAppTheme = (nextTheme: AppThemeSetting) => {
+    if (nextTheme === appTheme) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+    if (!powerSavingMode && !prefersReducedMotion && typeof document !== 'undefined') {
+      const fromSwatch =
+        appTheme === 'neutral' ? '#8e8e93' : THEME_LIBRARY[appTheme].swatch;
+      const toSwatch =
+        nextTheme === 'neutral' ? '#8e8e93' : THEME_LIBRARY[nextTheme].swatch;
+
+      document.documentElement.classList.add('theme-crossfade-active');
+      if (themeClassTimerRef.current !== null) {
+        window.clearTimeout(themeClassTimerRef.current);
+      }
+      themeClassTimerRef.current = window.setTimeout(() => {
+        document.documentElement.classList.remove('theme-crossfade-active');
+        themeClassTimerRef.current = null;
+      }, 450);
+
+      setThemeCrossfade({
+        id: Date.now(),
+        fromSwatch,
+        toSwatch,
+      });
+      if (themeVeilTimerRef.current !== null) {
+        window.clearTimeout(themeVeilTimerRef.current);
+      }
+      themeVeilTimerRef.current = window.setTimeout(() => {
+        setThemeCrossfade(null);
+        themeVeilTimerRef.current = null;
+      }, 460);
+    }
+
     setAppTheme(nextTheme);
     try {
       window.localStorage.setItem(APP_THEME_STORAGE_KEY, nextTheme);
@@ -4224,17 +5020,39 @@ export default function App() {
         } text-[var(--tx)]`}
       >
         <div
+          ref={butlerParentContainerRef}
           className="mx-auto w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[1280px] min-h-screen bg-[var(--bg)] shadow-2xl lg:shadow-none pb-16 relative overflow-x-clip sm:border-x sm:border-[var(--line)]/60 lg:border-x-0"
           style={{ paddingBottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }}
         >
+          {/* 全局 AppThemeSetting 切换时的柔和环境光交叉淡入淡出过渡层 */}
+          <AnimatePresence>
+            {themeCrossfade && !powerSavingMode && (
+              <motion.div
+                key={themeCrossfade.id}
+                aria-hidden="true"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: [0, 0.24, 0] }}
+                exit={{ opacity: 0 }}
+                transition={{
+                  duration: 0.46,
+                  times: [0, 0.35, 1],
+                  ease: APPLE_EASE,
+                }}
+                className="pointer-events-none fixed inset-0 z-[60]"
+                style={{
+                  background: `radial-gradient(circle at 50% 18%, ${themeCrossfade.toSwatch}55 0%, ${themeCrossfade.fromSwatch}24 45%, transparent 82%)`,
+                }}
+              />
+            )}
+          </AnimatePresence>
           <TopBar
             activeTab={activeTab}
             onSelectTab={switchTab}
             onOpenQr={() => {
-              setQrModalOrderId(null);
+              openQrPassModal(null);
               if (!isOnline) {
                 notify(
-                  '断网时仅可查看本机订单与演示码；支付、库存和实际核销状态无法核验',
+                  '当前处于断网状态，核销码展示与验证将暂时使用离线缓存方案',
                   'warning'
                 );
               }
@@ -4244,10 +5062,10 @@ export default function App() {
                 .filter((b) => b.status === 'active')
                 .slice()
                 .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate))[0];
-              setQrModalOrderId(earliestActive ? earliestActive.id : null);
+              openQrPassModal(earliestActive ? earliestActive.id : null);
               if (!isOnline) {
                 notify(
-                  '断网时仅可查看本机订单与演示码；支付、库存和实际核销状态无法核验',
+                  '当前处于断网状态，核销码展示与验证将暂时使用离线缓存方案',
                   'warning'
                 );
               }
@@ -4273,30 +5091,19 @@ export default function App() {
                 className="px-4 sm:px-6 lg:px-8 pt-2.5"
               >
                 <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/45 border border-amber-200 dark:border-amber-700/50 px-3 py-2 flex items-center justify-between gap-2.5">
-                  <div className="flex items-start gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
                     <WifiOff className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" />
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="text-[11px] font-extrabold text-amber-950 dark:text-amber-100 leading-snug">
-                        离线浏览 · 本机订单快照时间：{formatBookingCacheTimestamp(bookingCacheSavedAt)}
-                      </div>
-                      <div className="text-[10px] leading-snug text-amber-900/85 dark:text-amber-200/85">
-                        库存、最终价格、支付与核销状态无法在线核验；{bookingCachePersistError ? '本次本机保存失败。' : '快照可能已过期。'}
-                      </div>
-                      {connectionCheckLabel && (
-                        <div className="text-[10px] leading-snug text-amber-900 dark:text-amber-200" role="status">
-                          {connectionCheckLabel}
-                        </div>
-                      )}
-                    </div>
+                    <span className="text-[11px] font-bold text-amber-950 dark:text-amber-100 leading-snug">
+                      当前网络已断开，暂由离线缓存保障浏览
+                    </span>
                   </div>
                   <button
                     type="button"
-                    disabled={isConnectionChecking}
                     onClick={handleRetryConnection}
-                    className="inline-flex items-center gap-1 px-2.5 min-h-[32px] rounded-xl bg-amber-900 text-amber-50 dark:bg-amber-400 dark:text-amber-950 text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer hover:opacity-90 transition-opacity disabled:opacity-60"
+                    className="inline-flex items-center gap-1 px-2.5 min-h-[32px] rounded-xl bg-amber-900 text-amber-50 dark:bg-amber-400 dark:text-amber-950 text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
                   >
-                    <RefreshCw className={`w-3 h-3 shrink-0 ${isConnectionChecking ? 'animate-spin' : ''}`} />
-                    <span>{isConnectionChecking ? '检查中' : '检查本站'}</span>
+                    <RefreshCw className="w-3 h-3 shrink-0" />
+                    <span>重试连接</span>
                   </button>
                 </div>
               </motion.div>
@@ -4339,6 +5146,7 @@ export default function App() {
                   className="w-full min-w-0"
                   style={{ touchAction: 'pan-y' }}
                 >
+                  <Suspense fallback={<TabViewLoadingFallback activeTab={activeTab} />}>
                   {activeTab === 'itinerary' && (
                     <ItineraryView
                       bookings={bookings}
@@ -4364,6 +5172,7 @@ export default function App() {
                       locale={itineraryLocale}
                       autoScrollEnabled={autoScrollEnabled}
                       hideFloatingBroadcast={anyModalOpen}
+                      statutoryHoliday={autoStatutoryHoliday ?? upcomingStatutoryHoliday}
                       onToggleStepVerified={handleToggleStepVerified}
                       onCancelOrder={handleCancelOrder}
                       onArchiveCompletedOrder={handleArchiveCompletedOrder}
@@ -4380,19 +5189,17 @@ export default function App() {
                       onExitCollabSession={handleExitCollabSession}
                       onNotify={notify}
                       onOpenQrModal={(order) => {
-                        setQrModalOrderId(order.id);
+                        openQrPassModal(order.id);
                         if (!isOnline) {
                           notify(
-                            '断网时仅可查看本机订单与演示码；支付、库存和实际核销状态无法核验',
+                            '当前处于断网状态，核销码展示与验证将暂时使用离线缓存方案',
                             'warning'
                           );
                         }
                       }}
-                      onOpenPayModal={(order) => setCheckoutOrderId(order.id)}
-                      onOpenRefundModal={(order) => setRefundOrderId(order.id)}
-                      onOpenInvoiceModal={(order) =>
-                        setInvoiceModalState({ orderId: order.id })
-                      }
+                      onOpenPayModal={(order) => openPayModal(order.id)}
+                      onOpenRefundModal={(order) => openRefundModal(order.id)}
+                      onOpenInvoiceModal={(order) => openInvoiceModal(order.id)}
                       butlerRequests={butlerRequests}
                       onOpenButlerModal={(opts) =>
                         setButlerModalState(opts ?? {})
@@ -4419,13 +5226,13 @@ export default function App() {
                       aiFeaturesEnabled={aiFeaturesEnabled}
                       clickBoosts={clickBoosts}
                       isCompactSearch={isDiscoverCompact}
+                      hideFloatingSearch={anyModalOpen || isTabBarHidden}
                       autoStatutoryHoliday={autoStatutoryHoliday}
                       statutoryHoliday={autoStatutoryHoliday ?? upcomingStatutoryHoliday}
-                      onSelectPackage={(pkg, preferredDate, preferredGuests) =>
-                        handleSelectPackage(pkg, preferredDate, undefined, preferredGuests)
-                      }
+                      onSelectPackage={handleSelectPackage}
                       onToggleSave={handleToggleSave}
                       onOpenSearch={handleOpenSearch}
+                      onSwitchToEnterprise={openEnterpriseInProfile}
                       onGoToItinerary={() => switchTab('itinerary')}
                       onOpenAiPlanner={() => setAiPlannerOpen(true)}
                       onShareProductPoster={(pkg) => setPosterTargetPkg(pkg)}
@@ -4481,9 +5288,7 @@ export default function App() {
                       onOpenSettings={() => setSettingsOpen(true)}
                       onOpenNotifications={() => setNotificationsOpen(true)}
                       onOpenTravelers={() => setTravelersOpen(true)}
-                      onOpenInvoiceModal={(orderId) =>
-                        setInvoiceModalState({ orderId: orderId ?? null })
-                      }
+                      onOpenInvoiceModal={(orderId) => openInvoiceModal(orderId ?? null)}
                       onOpenButlerModal={(opts) =>
                         setButlerModalState(opts ?? {})
                       }
@@ -4500,17 +5305,17 @@ export default function App() {
                       onGoToDiscover={() => switchTab('discover')}
                       onUseCoupon={handleUseCouponFromProfile}
                       onOpenQrModal={(order) => {
-                        setQrModalOrderId(order.id);
+                        openQrPassModal(order.id);
                         if (!isOnline) {
                           notify(
-                            '断网时仅可查看本机订单与演示码；支付、库存和实际核销状态无法核验',
+                            '当前处于断网状态，核销码展示与验证将暂时使用离线缓存方案',
                             'warning'
                           );
                         }
                       }}
-                      onOpenPayModal={(order) => setCheckoutOrderId(order.id)}
+                      onOpenPayModal={(order) => openPayModal(order.id)}
                       onCancelOrder={handleCancelOrder}
-                      onOpenRefundModal={(order) => setRefundOrderId(order.id)}
+                      onOpenRefundModal={(order) => openRefundModal(order.id)}
                       onArchiveCompletedOrder={handleArchiveCompletedOrder}
                       onDeleteOrder={handleDeleteOrder}
                       onOpenReview={(orderId) => {
@@ -4519,23 +5324,114 @@ export default function App() {
                         setReviewOrderRequest({ orderId, nonce: Date.now() });
                       }}
                       onClaimCouponCode={handleClaimCouponCode}
+                      cloudUser={
+                        firebaseUser
+                          ? {
+                              uid: firebaseUser.uid,
+                              displayName: firebaseUser.displayName || '云栖旅人',
+                              email: firebaseUser.email || '',
+                              photoURL: firebaseUser.photoURL || undefined,
+                            }
+                          : null
+                      }
+                      authReady={authReady}
+                      cloudSyncing={cloudSyncing}
+                      cloudSyncedAt={cloudSyncedAt}
+                      onGoogleSignIn={isStaticDemo ? undefined : () => {
+                        setCloudSyncing(true);
+                        void signInWithGooglePopup()
+                          .then((user) => {
+                            notify(
+                              `已登录 ${user.displayName || user.email || 'Google 账号'}，正在同步云端数据`
+                            );
+                          })
+                          .catch((err) => {
+                            setCloudSyncing(false);
+                            const msg =
+                              err instanceof Error ? err.message : String(err);
+                            if (
+                              msg.includes('popup-closed-by-user') ||
+                              msg.includes('cancelled-popup-request')
+                            ) {
+                              notify('已取消 Google 登录', 'warning');
+                              return;
+                            }
+                            notify(`Google 登录失败：${msg}`, 'warning');
+                          });
+                      }}
+                      onGoogleSignOut={isStaticDemo ? undefined : () => {
+                        void signOutUser()
+                          .then(() => {
+                            notify('已退出云端账号，当前数据保留在本地');
+                          })
+                          .catch((err) => {
+                            notify(
+                              `退出登录失败：${
+                                err instanceof Error ? err.message : String(err)
+                              }`,
+                              'warning'
+                            );
+                          });
+                      }}
+                      onManualCloudSync={isStaticDemo ? undefined : () => {
+                        if (!firebaseUser) return;
+                        setCloudSyncing(true);
+                        void Promise.all([
+                          syncUserProfileToCloud(firebaseUser.uid, {
+                            displayName:
+                              firebaseUser.displayName || '云栖旅人',
+                            photoURL: firebaseUser.photoURL || undefined,
+                            pointsBalance,
+                            savedPackageIds,
+                            rewardedReviewPackages,
+                          }),
+                          syncBookingsDeltaToCloud(
+                            firebaseUser.uid,
+                            bookings,
+                            remoteBookingStatusMapRef.current,
+                            remoteBookingSigMapRef.current
+                          ),
+                          syncTravelersDeltaToCloud(
+                            firebaseUser.uid,
+                            travelers,
+                            remoteTravelerIdsRef.current,
+                            remoteTravelerSigMapRef.current
+                          ),
+                          syncInvoiceTitlesDeltaToCloud(
+                            firebaseUser.uid,
+                            invoiceTitles,
+                            remoteTitleIdsRef.current,
+                            remoteTitleSigMapRef.current
+                          ),
+                          syncButlerRequestsDeltaToCloud(
+                            firebaseUser.uid,
+                            butlerRequests,
+                            remoteButlerStatusMapRef.current,
+                            remoteButlerSigMapRef.current
+                          ),
+                        ])
+                          .then(() => {
+                            markCloudSyncedNow();
+                            setCloudSyncing(false);
+                            notify('云端订单、出行人、抬头与积分已全部同步');
+                          })
+                          .catch((err) => {
+                            setCloudSyncing(false);
+                            setAsyncCloudError(
+                              err instanceof Error
+                                ? err
+                                : new Error(String(err))
+                            );
+                          });
+                      }}
                       onNotify={notify}
                     />
                   )}
+                  </Suspense>
                 </motion.div>
               )}
             </AnimatePresence>
           </main>
-
-          {activeTab === 'discover' && isDiscoverCompact && !anyModalOpen && (
-            <div className="yunqi-compact-search" role="search">
-              <button type="button" onClick={() => handleOpenSearch()}>
-                <Search size={17} aria-hidden="true" />
-                <span>搜索目的地、主题或日期</span>
-                <ChevronRight size={16} aria-hidden="true" />
-              </button>
-            </div>
-          )}
 
           <footer className="px-4 sm:px-6 lg:px-8 py-7 text-center text-[10.5px] text-[var(--tx3)] tracking-widest">
             — 已 经 到 底 了 —
@@ -4548,8 +5444,38 @@ export default function App() {
           />
         </div>
 
-        {/* 右下角「回到顶部」火箭按钮（独立锚定，避免与可自由拖拽的智能管家位置冲突） */}
-        <div className="fixed bottom-[136px] left-1/2 -translate-x-1/2 w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[640px] px-4 sm:px-6 lg:px-8 pointer-events-none z-30 flex flex-col items-end overflow-x-clip">
+        {/* 底部停靠智能进度条（多条活跃服务/行程节点时支持左右滑动切换进展） */}
+        <div
+          style={{
+            bottom: 'calc(64px + env(safe-area-inset-bottom, 0px))',
+          }}
+          className="fixed left-1/2 -translate-x-1/2 w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[640px] px-3 sm:px-6 lg:px-8 pointer-events-none z-30"
+        >
+          <AnimatePresence>
+            {hasBottomButlerProgressBar && (
+              <ButlerStatusPreviewBubble
+                key="screen-bottom-smart-progress-bar"
+                items={visibleButlerStatusPreviews}
+                powerSavingMode={powerSavingMode}
+                placement="screen-bottom"
+                onJump={handleJumpButlerStatusPreview}
+                onDismissItem={(dismissedKey) =>
+                  setDismissedButlerPreviewKeys((prev) =>
+                    prev.includes(dismissedKey) ? prev : [...prev, dismissedKey]
+                  )
+                }
+                className="pointer-events-auto"
+              />
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* 右下角「回到顶部」火箭按钮（独立锚定，避免与可自由拖拽的智能管家及底部进度条位置冲突） */}
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[640px] px-4 sm:px-6 lg:px-8 pointer-events-none z-30 flex flex-col items-end overflow-x-clip transition-[bottom] duration-200 ${
+            hasBottomButlerProgressBar ? 'bottom-[150px]' : 'bottom-[136px]'
+          }`}
+        >
           <AnimatePresence>
             {((showBackToTop && !isTabBarHidden) || isRocketLaunching) &&
               !anyModalOpen &&
@@ -4772,14 +5698,16 @@ export default function App() {
           </AnimatePresence>
         </div>
 
-        {/* 全屏自由拖拽 + 松手自动贴边「智能管家」悬浮层 */}
+        {/* 全屏自由拖拽 + Bouncy 边界碰撞反弹 + 自动贴边「智能管家」悬浮层 */}
         <motion.div
           style={{
             x: butlerPosX,
             y: butlerPosY,
+            scaleX: butlerScaleX,
+            scaleY: butlerScaleY,
             pointerEvents: isTabBarHidden ? 'none' : 'auto',
           }}
-          className="fixed top-0 left-0 z-30"
+          className="fixed top-0 left-0 z-30 will-change-transform"
         >
           <AnimatePresence mode="wait">
             {!anyModalOpen && !globalSkeleton && !isButlerEdgeDocked && (
@@ -4792,8 +5720,18 @@ export default function App() {
                     : { opacity: 0, scale: 0.86 }
                 }
                 animate={{
-                  opacity: isTabBarHidden ? 0 : 1,
-                  scale: isButlerDragging ? 1.06 : isTabBarHidden ? 0.88 : 1,
+                  opacity: isTabBarHidden
+                    ? 0
+                    : isButlerStandby && !isButlerDragging
+                    ? 0.45
+                    : 1,
+                  scale: isButlerDragging
+                    ? 1.06
+                    : isTabBarHidden
+                    ? 0.88
+                    : isButlerStandby
+                    ? 0.8
+                    : 1,
                 }}
                 exit={
                   powerSavingMode
@@ -4802,275 +5740,177 @@ export default function App() {
                 }
                 transition={{
                   opacity: {
-                    duration: powerSavingMode ? 0.12 : isTabBarHidden ? 0.18 : 0.24,
+                    duration: powerSavingMode
+                      ? 0.12
+                      : isTabBarHidden
+                      ? 0.18
+                      : isButlerStandby
+                      ? 0.35
+                      : 0.24,
                     ease: APPLE_EASE,
                   },
                   scale: powerSavingMode
                     ? { duration: 0.12 }
                     : isTabBarHidden
                     ? { duration: 0.2, ease: APPLE_EASE }
-                    : APPLE_SPRING_SNAPPY,
+                    : isButlerStandby
+                    ? APPLE_SPRING_SNAPPY
+                    : APPLE_SPRING_BOUNCY,
                 }}
                 className="relative flex items-center"
               >
-                {/* 实时服务 / 紧急气象研判屏幕边缘状态预览气泡（随靠边方向左右自动镜像） */}
+                {/* 长按盲盒彩蛋反应对话气泡（支持弹性边界推拽反弹与碰撞惯性滞后） */}
                 <AnimatePresence>
-                  {visibleButlerStatusPreview &&
-                    !activeButlerReaction &&
-                    !isButlerDragging &&
-                    !isTabBarHidden && (
-                      <ButlerStatusPreviewBubble
-                        key={`edge-preview-${visibleButlerStatusPreview.key}`}
-                        item={visibleButlerStatusPreview}
-                        powerSavingMode={powerSavingMode}
-                        placement="screen-edge"
-                        onJump={handleJumpButlerStatusPreview}
-                        onDismiss={() =>
-                          setDismissedButlerPreviewKey(
-                            visibleButlerStatusPreview.key
-                          )
+                  {floatingButlerReaction && !isButlerDragging && (() => {
+                    const reactionCfg = getButlerReactionConfig(
+                      floatingButlerReaction.kind
+                    );
+                    const speechTitle =
+                      floatingButlerReaction.escalated &&
+                      reactionCfg.escalatedSpeechText
+                        ? reactionCfg.escalatedSpeechText
+                        : reactionCfg.speechText;
+                    const speechSub =
+                      floatingButlerReaction.escalated &&
+                      reactionCfg.escalatedSubText
+                        ? reactionCfg.escalatedSubText
+                        : reactionCfg.subText;
+                    return (
+                      <motion.div
+                        ref={butlerReactionBubbleRef}
+                        key={`floating-butler-bubble-${floatingButlerReaction.nonce}`}
+                        style={{ x: butlerBubbleOffsetX, y: butlerBubbleOffsetY }}
+                        drag={!powerSavingMode}
+                        dragElastic={0.34}
+                        dragTransition={{ bounceStiffness: 430, bounceDamping: 14 }}
+                        onDragEnd={(_, info) => {
+                          const bubbleEl = butlerReactionBubbleRef.current;
+                          const parentBounds = getButlerParentBounds(
+                            butlerParentContainerRef.current
+                          );
+                          if (!bubbleEl) return;
+                          const rect = bubbleEl.getBoundingClientRect();
+                          const minLeft = parentBounds.left + 8;
+                          const maxRight = parentBounds.right - 8;
+                          const parentMidX =
+                            (parentBounds.left + parentBounds.right) / 2;
+
+                          // 若气泡移出父容器左右边缘或带速度向边缘滑动，通过弹簧动效锁定在父容器可视区左右两侧
+                          let targetDeltaX = 0;
+                          if (rect.left <= minLeft) {
+                            targetDeltaX = minLeft - rect.left;
+                          } else if (rect.right >= maxRight) {
+                            targetDeltaX = maxRight - rect.right;
+                          } else if (Math.abs(info.velocity.x) > 320) {
+                            const targetSide =
+                              info.velocity.x < 0 ||
+                              rect.left + rect.width / 2 < parentMidX
+                                ? 'left'
+                                : 'right';
+                            targetDeltaX =
+                              targetSide === 'left'
+                                ? minLeft - rect.left
+                                : maxRight - rect.right;
+                          }
+
+                          const minTop = Math.max(68, parentBounds.top + 8);
+                          const maxBottom = parentBounds.bottom - 76;
+                          let targetDeltaY = 0;
+                          if (rect.top < minTop) {
+                            targetDeltaY = minTop - rect.top;
+                          } else if (rect.bottom > maxBottom) {
+                            targetDeltaY = maxBottom - rect.bottom;
+                          }
+
+                          if (targetDeltaX !== 0 || targetDeltaY !== 0) {
+                            const finalX =
+                              butlerBubbleOffsetX.get() + targetDeltaX;
+                            const finalY =
+                              butlerBubbleOffsetY.get() + targetDeltaY;
+                            if (powerSavingMode) {
+                              butlerBubbleOffsetX.set(finalX);
+                              butlerBubbleOffsetY.set(finalY);
+                            } else {
+                              animate(
+                                butlerBubbleOffsetX,
+                                finalX,
+                                APPLE_SPRING_BOUNCY
+                              );
+                              animate(
+                                butlerBubbleOffsetY,
+                                finalY,
+                                APPLE_SPRING_BOUNCY
+                              );
+                              triggerHapticFeedback('tap', !powerSavingMode);
+                            }
+                          }
+                        }}
+                        initial={
+                          powerSavingMode
+                            ? { opacity: 0 }
+                            : { opacity: 0, y: 12, scale: 0.82 }
                         }
-                        className={`absolute top-1/2 -translate-y-1/2 z-20 ${
-                          butlerFloatingPos.side === 'left'
-                            ? 'left-14'
-                            : 'right-14'
-                        }`}
-                      />
-                    )}
-                </AnimatePresence>
-
-                {/* 智能管家长按多种搞怪与情绪彩蛋动效 */}
-                <AnimatePresence>
-                  {activeButlerReaction && activeReactionConfig && !isButlerDragging && (
-                    <>
-                      {!powerSavingMode && (
-                        <>
-                          {activeButlerReaction.kind === 'pouty' && (
-                            <>
-                              <motion.span
-                                aria-hidden="true"
-                                initial={{ opacity: 0, scale: 0.4, x: -4, y: -4 }}
-                                animate={{
-                                  opacity: [0, 0.9, 0],
-                                  scale: [0.5, 1.25, 1.45],
-                                  x: [-6, -26],
-                                  y: [-6, -38],
-                                }}
-                                transition={{
-                                  duration: 1.35,
-                                  repeat: 3,
-                                  ease: 'easeOut',
-                                }}
-                                className="pointer-events-none absolute -top-1 left-0 text-rose-400 drop-shadow-xs z-30"
-                              >
-                                <Cloud className="w-4 h-4 fill-rose-200/50" />
-                              </motion.span>
-                              <motion.span
-                                aria-hidden="true"
-                                initial={{ opacity: 0, scale: 0.4, x: 4, y: -4 }}
-                                animate={{
-                                  opacity: [0, 0.9, 0],
-                                  scale: [0.5, 1.3, 1.5],
-                                  x: [6, 26],
-                                  y: [-6, -40],
-                                }}
-                                transition={{
-                                  duration: 1.4,
-                                  delay: 0.1,
-                                  repeat: 3,
-                                  ease: 'easeOut',
-                                }}
-                                className="pointer-events-none absolute -top-1 right-0 text-orange-400 drop-shadow-xs z-30"
-                              >
-                                <Cloud className="w-4 h-4 fill-orange-200/50" />
-                              </motion.span>
-                              <motion.span
-                                aria-hidden="true"
-                                initial={{ opacity: 0, scale: 0.5, y: 0 }}
-                                animate={{
-                                  opacity: [0, 1, 0.85, 0],
-                                  scale: [0.5, 1.2, 1, 0.8],
-                                  y: -30,
-                                }}
-                                transition={{ duration: 1.2, repeat: 3, ease: 'easeOut' }}
-                                className="pointer-events-none absolute -top-3 left-1/2 -translate-x-1/2 font-extrabold text-rose-500 text-xs z-30 select-none"
-                              >
-                                💢
-                              </motion.span>
-                            </>
-                          )}
-
-                          {activeButlerReaction.kind === 'singing' &&
-                            [
-                              { Icon: Music, x: -12, y: -36, delay: 0, rot: -14 },
-                              { Icon: Music2, x: 8, y: -44, delay: 0.16, rot: 12 },
-                              { Icon: Music, x: -24, y: -24, delay: 0.34, rot: -10 },
-                            ].map((note, idx) => {
-                              const NoteIcon = note.Icon;
-                              return (
-                                <motion.span
-                                  key={`butler-note-${idx}`}
-                                  aria-hidden="true"
-                                  initial={{ opacity: 0, scale: 0.5, x: 0, y: 0, rotate: 0 }}
-                                  animate={{
-                                    opacity: [0, 1, 1, 0],
-                                    scale: [0.5, 1.08, 1, 0.8],
-                                    x: note.x,
-                                    y: note.y,
-                                    rotate: note.rot,
-                                  }}
-                                  transition={{
-                                    duration: 1.5,
-                                    delay: note.delay,
-                                    repeat: 2,
-                                    repeatDelay: 0.15,
-                                    ease: APPLE_EASE,
-                                  }}
-                                  className="pointer-events-none absolute top-0 left-3 z-30 text-[var(--pri-d)] dark:text-[var(--pri)] drop-shadow-xs"
-                                >
-                                  <NoteIcon className="w-4 h-4" />
-                                </motion.span>
-                              );
-                            })}
-
-                          {activeButlerReaction.kind === 'dizzy' &&
-                            [
-                              { Icon: Star, delay: 0, x: -16, y: -26 },
-                              { Icon: Sparkles, delay: 0.22, x: 12, y: -30 },
-                              { Icon: Star, delay: 0.44, x: -2, y: -36 },
-                            ].map((s, idx) => {
-                              const StarIcon = s.Icon;
-                              return (
-                                <motion.span
-                                  key={`butler-star-${idx}`}
-                                  aria-hidden="true"
-                                  initial={{ opacity: 0, scale: 0.5 }}
-                                  animate={{
-                                    opacity: [0, 1, 1, 0],
-                                    scale: [0.6, 1.2, 0.8],
-                                    x: s.x,
-                                    y: s.y,
-                                    rotate: [0, 180, 360],
-                                  }}
-                                  transition={{
-                                    duration: 1.4,
-                                    delay: s.delay,
-                                    repeat: 2,
-                                    ease: 'easeInOut',
-                                  }}
-                                  className="pointer-events-none absolute top-0 left-4 z-30 text-amber-400 drop-shadow-xs"
-                                >
-                                  <StarIcon className="w-3.5 h-3.5 fill-amber-300" />
-                                </motion.span>
-                              );
-                            })}
-
-                          {activeButlerReaction.kind === 'tickle' &&
-                            [
-                              { x: -14, y: -32, rot: -12, delay: 0 },
-                              { x: 14, y: -38, rot: 14, delay: 0.16 },
-                              { x: 0, y: -44, rot: 0, delay: 0.32 },
-                            ].map((h, idx) => (
-                              <motion.span
-                                key={`butler-heart-${idx}`}
-                                aria-hidden="true"
-                                initial={{ opacity: 0, scale: 0.4, x: 0, y: 0 }}
-                                animate={{
-                                  opacity: [0, 1, 1, 0],
-                                  scale: [0.5, 1.15, 0.85],
-                                  x: h.x,
-                                  y: h.y,
-                                  rotate: h.rot,
-                                }}
-                                transition={{
-                                  duration: 1.35,
-                                  delay: h.delay,
-                                  repeat: 2,
-                                  ease: 'easeOut',
-                                }}
-                                className="pointer-events-none absolute top-0 left-3.5 z-30 text-pink-500 drop-shadow-xs"
-                              >
-                                <Heart className="w-3.5 h-3.5 fill-pink-400" />
-                              </motion.span>
-                            ))}
-
-                          {activeButlerReaction.kind === 'supercharge' && (
-                            <>
-                              <motion.span
-                                aria-hidden="true"
-                                initial={{ scale: 0.8, opacity: 0.9 }}
-                                animate={{ scale: 1.6, opacity: 0 }}
-                                transition={{ duration: 0.9, repeat: 2, ease: 'easeOut' }}
-                                className="pointer-events-none absolute inset-0 rounded-full border-2 border-emerald-400 z-30"
-                              />
-                              <motion.span
-                                aria-hidden="true"
-                                initial={{ opacity: 0, scale: 0.5, y: 0 }}
-                                animate={{ opacity: [0, 1, 0], scale: [0.6, 1.3, 0.9], y: -30 }}
-                                transition={{ duration: 1.0, repeat: 2 }}
-                                className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 text-emerald-400 z-30"
-                              >
-                                <Zap className="w-4 h-4 fill-emerald-300" />
-                              </motion.span>
-                            </>
-                          )}
-
-                          {(activeButlerReaction.kind === 'surprise' ||
-                            activeButlerReaction.kind === 'playful') && (
-                            <ButlerReactionOverlayParticles
-                              reactionId={activeButlerReaction.kind}
-                              powerSavingMode={powerSavingMode}
-                            />
-                          )}
-                        </>
-                      )}
-
-                      {/* 彩蛋状态对话气泡（左右侧靠边自适应翻转） */}
-                      <motion.button
-                        type="button"
-                        initial={{
-                          opacity: 0,
-                          x: butlerFloatingPos.side === 'left' ? -10 : 10,
-                          scale: 0.9,
-                        }}
-                        animate={{ opacity: 1, x: 0, scale: 1 }}
-                        exit={{
-                          opacity: 0,
-                          x: butlerFloatingPos.side === 'left' ? -8 : 8,
-                          scale: 0.92,
-                        }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={
+                          powerSavingMode
+                            ? { opacity: 0, transition: { duration: 0.12 } }
+                            : {
+                                opacity: 0,
+                                y: 6,
+                                scale: 0.9,
+                                transition: { duration: 0.15 },
+                              }
+                        }
                         transition={
-                          powerSavingMode ? { duration: 0.12 } : APPLE_SPRING_SNAPPY
+                          powerSavingMode ? { duration: 0.12 } : APPLE_SPRING_BOUNCY
                         }
+                        whileTap={powerSavingMode ? undefined : { scale: 0.96 }}
                         onClick={() => {
-                          setActiveButlerReaction(null);
+                          setFloatingButlerReaction(null);
                           handleOpenGlobalButler();
                         }}
-                        className={`absolute top-1/2 -translate-y-1/2 p-2.5 rounded-2xl bg-[var(--card)]/96 backdrop-blur-md border border-[var(--line)] shadow-xl text-left min-w-[205px] max-w-[265px] cursor-pointer hover:border-[var(--pri)] transition-all z-30 ${
-                          butlerFloatingPos.side === 'left'
-                            ? 'left-14'
-                            : 'right-14'
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${speechTitle}，点击唤起智能管家`}
+                        className={`absolute z-20 w-[216px] rounded-2xl border border-white/45 dark:border-white/15 shadow-xl p-2.5 cursor-pointer text-left ${
+                          powerSavingMode
+                            ? 'bg-[var(--card)]/92'
+                            : 'bg-[var(--card)]/78 dark:bg-[#16171a]/82 backdrop-blur-xl'
+                        } ${
+                          butlerFloatingPos.yRatio < 0.22
+                            ? 'top-[54px]'
+                            : 'bottom-[54px]'
+                        } ${
+                          butlerFloatingPos.side === 'left' ? 'left-0' : 'right-0'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1.5 mb-1">
+                        <div className="flex items-start justify-between gap-1.5">
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold border ${activeReactionConfig.badgeClass}`}
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold border ${reactionCfg.badgeClass}`}
                           >
-                            {activeReactionConfig.badge}
+                            {reactionCfg.badge}
                           </span>
-                          <span className="text-[10px] text-[var(--pri-d)] dark:text-[var(--pri)] font-bold flex items-center gap-0.5">
-                            点我对话 <ChevronRight className="w-3 h-3" />
-                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFloatingButlerReaction(null);
+                            }}
+                            aria-label="收起彩蛋气泡"
+                            className="w-5 h-5 rounded-full text-[var(--tx3)] hover:text-[var(--tx)] flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
                         </div>
-                        <div className="text-[11.5px] font-extrabold text-[var(--tx)] leading-tight">
-                          {activeReactionConfig.speechText}
+                        <div className="mt-1 text-[11.5px] font-extrabold text-[var(--tx)] leading-snug">
+                          {speechTitle}
                         </div>
-                        <div className="text-[9.5px] text-[var(--tx3)] font-medium mt-0.5 truncate">
-                          {activeReactionConfig.subText}
+                        <div className="mt-0.5 text-[10px] text-[var(--tx2)] leading-snug">
+                          {speechSub}
                         </div>
-                      </motion.button>
-                    </>
-                  )}
+                      </motion.div>
+                    );
+                  })()}
                 </AnimatePresence>
 
                 <motion.button
@@ -5079,6 +5919,7 @@ export default function App() {
                   whileTap={powerSavingMode || isButlerDragging ? undefined : { scale: 0.92 }}
                   onPointerDown={(e) => handleButlerDragPointerDown(e, false)}
                   onClick={() => {
+                    wakeButlerFromStandbyRef.current();
                     if (butlerWasDraggedRef.current) return;
                     if (butlerSuppressClickRef.current) {
                       butlerSuppressClickRef.current = false;
@@ -5087,122 +5928,148 @@ export default function App() {
                     handleOpenGlobalButler();
                   }}
                   aria-label={
-                    activeButlerCount > 0
-                      ? `智能管家（${activeButlerCount} 项服务进行中，可拖拽位置、松手自动贴边，长按互动）`
-                      : '智能管家（可拖拽位置、松手自动贴边，长按互动）'
+                    isStaticDemo
+                      ? '智能管家（静态演示对话仅保存在本机，点击打开）'
+                      : isButlerStandby
+                      ? '智能管家（低功耗待机中，点击或滑动即可恢复常态）'
+                      : activeButlerCount > 0
+                      ? `智能管家（${activeButlerCount} 项服务进行中，点击打开、长按触发彩蛋、拖拽可物理弹跳停靠）`
+                      : '智能管家（点击打开、长按触发彩蛋、拖拽可物理弹跳停靠）'
                   }
-                  title="拖拽移动位置（松手自动贴边）· 长按互动"
-                  className="touch-none relative w-12 h-12 min-w-[48px] min-h-[48px] rounded-full text-white border border-white/30 dark:border-white/15 flex items-center justify-center cursor-grab active:cursor-grabbing select-none transition-shadow"
-                  style={{
-                    background: activeReactionConfig
-                      ? activeReactionConfig.bgGradient
-                      : 'linear-gradient(135deg, var(--pri-d) 0%, var(--pri) 100%)',
-                    boxShadow: activeReactionConfig
-                      ? `0 12px 28px -6px ${activeReactionConfig.shadowColor}`
-                      : '0 12px 28px -6px rgba(13,148,136,0.48)',
-                  }}
+                  title={
+                    isStaticDemo
+                      ? '静态演示 · 对话记录仅保存在本机'
+                      : isButlerStandby
+                      ? '低功耗待机中 · 点击或滑动即可唤醒恢复常态'
+                      : '点击唤起智能管家 · 长按触发盲盒表情 · 拖拽抛掷弹性停靠'
+                  }
+                  className="touch-none relative z-30 w-12 h-12 min-w-[48px] min-h-[48px] rounded-full text-white border border-white/30 dark:border-white/15 flex items-center justify-center cursor-grab active:cursor-grabbing select-none transition-shadow"
+                  style={(() => {
+                    const isHoldingActive = isButlerHolding && !isButlerDragging;
+                    const reactionCfg = isHoldingActive
+                      ? getButlerReactionConfig('pouty')
+                      : floatingButlerReaction
+                      ? getButlerReactionConfig(floatingButlerReaction.kind)
+                      : null;
+                    return {
+                      background: reactionCfg
+                        ? reactionCfg.bgGradient
+                        : 'linear-gradient(135deg, var(--pri-d) 0%, var(--pri) 100%)',
+                      boxShadow: reactionCfg
+                        ? `0 12px 28px -4px ${reactionCfg.shadowColor}`
+                        : '0 12px 28px -6px rgba(13,148,136,0.48)',
+                    };
+                  })()}
                 >
-                  {isButlerHolding && (
-                    <svg className="absolute -inset-1 w-[56px] h-[56px] pointer-events-none -rotate-90 z-20">
+                  {/* 长按蓄力环形进度环（GPU pathLength 驱动，零 setState 轮询） */}
+                  {isButlerHolding && !isButlerDragging && (
+                    <svg
+                      viewBox="0 0 56 56"
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -inset-1 w-14 h-14 -rotate-90 z-20"
+                    >
                       <circle
                         cx="28"
                         cy="28"
                         r="25"
-                        stroke="rgba(255,255,255,0.25)"
-                        strokeWidth="2.5"
                         fill="none"
+                        stroke="rgba(255,255,255,0.32)"
+                        strokeWidth="2.5"
                       />
-                      <circle
+                      <motion.circle
                         cx="28"
                         cy="28"
                         r="25"
-                        stroke="#2dd4bf"
-                        strokeWidth="2.5"
                         fill="none"
-                        strokeDasharray={157}
-                        strokeDashoffset={157 * (1 - butlerHoldingProgress)}
+                        stroke="#fde047"
+                        strokeWidth="2.8"
                         strokeLinecap="round"
+                        initial={{ pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.38, ease: 'linear' }}
                       />
                     </svg>
                   )}
 
-                  <motion.span
-                    aria-hidden="true"
-                    animate={
-                      activeButlerReaction?.kind === 'pouty' && !powerSavingMode
-                        ? {
-                            x: [-2.5, 2.5, -2, 2, -1, 1, 0],
-                            scale: [1, 1.15, 1.08, 1.12, 1],
-                          }
-                        : activeButlerReaction?.kind === 'singing' && !powerSavingMode
-                        ? {
-                            rotate: [0, -10, 10, -8, 6, -3, 0],
-                            scale: [1, 1.08, 1.04, 1.08, 1],
-                          }
-                        : activeButlerReaction?.kind === 'dizzy' && !powerSavingMode
-                        ? {
-                            rotate: [0, 90, 180, 270, 360],
-                            scale: [1, 0.94, 1.06, 0.96, 1],
-                          }
-                        : activeButlerReaction?.kind === 'tickle' && !powerSavingMode
-                        ? {
-                            y: [0, -5, 2, -3, 1, 0],
-                            x: [-2, 2, -1.5, 1.5, 0],
-                            scale: [1, 1.12, 0.95, 1.06, 1],
-                          }
-                        : activeButlerReaction?.kind === 'supercharge' && !powerSavingMode
-                        ? {
-                            scale: [1, 0.92, 1.2, 1],
-                          }
-                        : activeButlerReaction?.kind === 'surprise' && !powerSavingMode
-                        ? {
-                            y: [0, -6, 1, -3, 0],
-                            scale: [1, 1.18, 0.96, 1.1, 1],
-                          }
-                        : activeButlerReaction?.kind === 'playful' && !powerSavingMode
-                        ? {
-                            rotate: [0, -14, 12, -8, 6, 0],
-                            scale: [1, 1.1, 1.04, 1.08, 1],
-                          }
-                        : isButlerHolding && !powerSavingMode
-                        ? { scale: 0.92 }
-                        : { rotate: 0, scale: 1, x: 0, y: 0 }
-                    }
-                    transition={
-                      activeButlerReaction && !powerSavingMode
-                        ? {
-                            duration:
-                              activeButlerReaction.kind === 'dizzy'
-                                ? 1.2
-                                : activeButlerReaction.kind === 'singing'
-                                ? 1.4
-                                : 1.0,
-                            repeat: 2,
+                  {/* 长按蓄力态与彩蛋反应外圈呼吸光环及粒子爆发 */}
+                  {((isButlerHolding && !isButlerDragging) ||
+                    floatingButlerReaction) &&
+                    !powerSavingMode &&
+                    (() => {
+                      const activeKind: ButlerReactionKind =
+                        isButlerHolding && !isButlerDragging
+                          ? 'pouty'
+                          : floatingButlerReaction!.kind;
+                      const activeCfg = getButlerReactionConfig(activeKind);
+                      const auraKey =
+                        isButlerHolding && !isButlerDragging
+                          ? 'floating-aura-holding-pouty'
+                          : `floating-aura-${floatingButlerReaction!.kind}-${floatingButlerReaction!.nonce}`;
+                      return (
+                        <motion.span
+                          key={auraKey}
+                          aria-hidden="true"
+                          initial={{ scale: 0.9, opacity: 0.6 }}
+                          animate={{
+                            scale: [0.96, 1.24, 0.98],
+                            opacity: [0.55, 0.16, 0.45],
+                          }}
+                          transition={{
+                            duration: 1.5,
+                            repeat: Infinity,
                             ease: 'easeInOut',
-                          }
-                        : { duration: 0.2 }
-                    }
-                    className="relative inline-flex items-center justify-center"
-                  >
-                    {activeButlerReaction && activeReactionConfig ? (
-                      <ButlerReactionFaceSvg
-                        reactionId={activeButlerReaction.kind}
-                        accentColor={activeReactionConfig.accentColor}
-                        powerSavingMode={powerSavingMode}
-                        className="w-6 h-6 shrink-0"
-                        variant="header"
-                      />
-                    ) : (
-                      <Bot className="w-[22px] h-[22px] shrink-0" />
-                    )}
-                    {activeButlerReaction?.kind === 'pouty' && (
-                      <>
-                        <span className="absolute top-[13px] -left-1 w-2 h-1 rounded-full bg-rose-300 dark:bg-rose-400 opacity-90 shadow-2xs pointer-events-none" />
-                        <span className="absolute top-[13px] -right-1 w-2 h-1 rounded-full bg-rose-300 dark:bg-rose-400 opacity-90 shadow-2xs pointer-events-none" />
-                      </>
-                    )}
-                  </motion.span>
-                  {activeButlerCount > 0 && (
+                          }}
+                          className="pointer-events-none absolute -inset-1.5 rounded-full z-0"
+                          style={{
+                            border: `2px solid ${activeCfg.accentColor}`,
+                            boxShadow: `0 0 14px ${activeCfg.shadowColor}`,
+                          }}
+                        />
+                      );
+                    })()}
+
+                  {((isButlerHolding && !isButlerDragging) ||
+                    floatingButlerReaction) && (
+                    <ButlerReactionOverlayParticles
+                      key={
+                        isButlerHolding && !isButlerDragging
+                          ? 'floating-particles-holding-pouty'
+                          : `floating-particles-${floatingButlerReaction!.kind}-${floatingButlerReaction!.nonce}`
+                      }
+                      reactionId={
+                        isButlerHolding && !isButlerDragging
+                          ? 'pouty'
+                          : floatingButlerReaction!.kind
+                      }
+                      compact
+                      powerSavingMode={powerSavingMode}
+                    />
+                  )}
+
+                  {isButlerHolding && !isButlerDragging ? (
+                    <ButlerReactionFaceSvg
+                      reactionId="pouty"
+                      accentColor={getButlerReactionConfig('pouty').accentColor}
+                      powerSavingMode={powerSavingMode}
+                      morphSpeed="hold"
+                      variant="header"
+                      className="w-6 h-6 shrink-0 relative z-10"
+                    />
+                  ) : floatingButlerReaction ? (
+                    <ButlerReactionFaceSvg
+                      reactionId={floatingButlerReaction.kind}
+                      accentColor={
+                        getButlerReactionConfig(floatingButlerReaction.kind)
+                          .accentColor
+                      }
+                      powerSavingMode={powerSavingMode}
+                      variant="header"
+                      className="w-6 h-6 shrink-0 relative z-10"
+                    />
+                  ) : (
+                    <Bot className="w-[22px] h-[22px] shrink-0" />
+                  )}
+                  {!isStaticDemo && activeButlerCount > 0 && (
                     <span
                       className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold text-white flex items-center justify-center tabular-nums leading-none border-2 border-[var(--bg)] shadow-xs"
                       style={{ backgroundColor: 'var(--acc)' }}
@@ -5211,31 +6078,6 @@ export default function App() {
                     </span>
                   )}
                 </motion.button>
-
-                {/* 一键贴边隐藏把手（左右侧靠边自适应） */}
-                {!isButlerDragging && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      triggerHapticFeedback('tap', !powerSavingMode);
-                      setIsButlerEdgeDocked(true);
-                    }}
-                    aria-label="贴边隐藏智能管家"
-                    title="贴边隐藏"
-                    className={`absolute bottom-0.5 w-[22px] h-[22px] rounded-full bg-[var(--card)]/95 border border-[var(--line)] text-[var(--tx2)] hover:text-[var(--pri-d)] dark:hover:text-[var(--pri)] shadow-sm flex items-center justify-center cursor-pointer active:scale-90 transition-all z-20 ${
-                      butlerFloatingPos.side === 'left'
-                        ? '-left-2.5'
-                        : '-right-2.5'
-                    }`}
-                  >
-                    {butlerFloatingPos.side === 'left' ? (
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                )}
               </motion.div>
             )}
 
@@ -5247,29 +6089,6 @@ export default function App() {
                 exit={{ opacity: 0, transition: { duration: 0.14 } }}
                 className="relative flex items-center"
               >
-                <AnimatePresence>
-                  {visibleButlerStatusPreview &&
-                    !isButlerDragging &&
-                    !isTabBarHidden && (
-                      <ButlerStatusPreviewBubble
-                        key={`docked-edge-preview-${visibleButlerStatusPreview.key}`}
-                        item={visibleButlerStatusPreview}
-                        powerSavingMode={powerSavingMode}
-                        placement="screen-edge"
-                        onJump={handleJumpButlerStatusPreview}
-                        onDismiss={() =>
-                          setDismissedButlerPreviewKey(
-                            visibleButlerStatusPreview.key
-                          )
-                        }
-                        className={`absolute top-1/2 -translate-y-1/2 z-20 ${
-                          butlerFloatingPos.side === 'left'
-                            ? 'left-11'
-                            : 'right-11'
-                        }`}
-                      />
-                    )}
-                </AnimatePresence>
                 <motion.button
                   key="global-smart-butler-docked"
                   type="button"
@@ -5283,9 +6102,23 @@ export default function App() {
                         }
                   }
                   animate={{
-                    opacity: isTabBarHidden ? 0 : 0.94,
+                    opacity: isTabBarHidden
+                      ? 0
+                      : isButlerDragging
+                      ? 0.86
+                      : isButlerStandby
+                      ? 0.24
+                      : !isStaticDemo && activeButlerCount > 0
+                      ? 0.56
+                      : 0.4,
                     x: 0,
-                    scale: isButlerDragging ? 1.04 : isTabBarHidden ? 0.9 : 1,
+                    scale: isButlerDragging
+                      ? 1.04
+                      : isTabBarHidden
+                      ? 0.9
+                      : isButlerStandby
+                      ? 0.8
+                      : 1,
                   }}
                   exit={
                     powerSavingMode
@@ -5311,16 +6144,24 @@ export default function App() {
                   }
                   transition={{
                     opacity: {
-                      duration: powerSavingMode ? 0.12 : isTabBarHidden ? 0.18 : 0.24,
+                      duration: powerSavingMode
+                        ? 0.12
+                        : isTabBarHidden
+                        ? 0.18
+                        : isButlerStandby
+                        ? 0.35
+                        : 0.24,
                       ease: APPLE_EASE,
                     },
-                    scale: {
-                      duration: powerSavingMode ? 0.12 : 0.2,
-                      ease: APPLE_EASE,
-                    },
+                    scale: powerSavingMode
+                      ? { duration: 0.12 }
+                      : isButlerStandby
+                      ? APPLE_SPRING_SNAPPY
+                      : { duration: 0.2, ease: APPLE_EASE },
                   }}
                   onPointerDown={(e) => handleButlerDragPointerDown(e, true)}
                   onClick={() => {
+                    wakeButlerFromStandbyRef.current();
                     if (butlerWasDraggedRef.current || isTabBarHidden) return;
                     if (butlerSuppressClickRef.current) {
                       butlerSuppressClickRef.current = false;
@@ -5330,12 +6171,20 @@ export default function App() {
                     setIsButlerEdgeDocked(false);
                   }}
                   aria-label={
-                    activeButlerCount > 0
+                    isStaticDemo
+                      ? '展开静态演示智能管家'
+                      : isButlerStandby
+                      ? '智能管家（低功耗待机中，点击或滑动恢复常态）'
+                      : activeButlerCount > 0
                       ? `展开已贴边隐藏的智能管家（${activeButlerCount} 项服务进行中）`
                       : '展开已贴边隐藏的智能管家'
                   }
-                  title="点击展开或拖拽移动位置"
-                  className={`touch-none relative w-[38px] h-11 text-white border border-white/30 dark:border-white/15 shadow-[0_8px_22px_-6px_rgba(13,148,136,0.42)] backdrop-blur-md flex items-center justify-center gap-0.5 cursor-grab active:cursor-grabbing ${
+                  title={
+                    isButlerStandby
+                      ? '低功耗待机中 · 点击或滑动恢复常态'
+                      : '点击展开或拖拽移动位置'
+                  }
+                  className={`touch-none relative w-11 h-11 text-white border border-white/30 dark:border-white/15 shadow-[0_8px_22px_-6px_rgba(13,148,136,0.42)] backdrop-blur-md flex items-center justify-center gap-1 cursor-grab active:cursor-grabbing ${
                     butlerFloatingPos.side === 'left'
                       ? 'pl-1.5 pr-2 rounded-r-full rounded-l-none border-l-0'
                       : 'pl-2 pr-1.5 rounded-l-full rounded-r-none border-r-0'
@@ -5348,22 +6197,30 @@ export default function App() {
                 >
                   {butlerFloatingPos.side === 'left' ? (
                     <>
-                      <Bot className="w-4 h-4 shrink-0" />
+                      <span className="relative inline-flex items-center justify-center shrink-0">
+                        <Bot className="w-4 h-4 shrink-0" />
+                        {!isStaticDemo && activeButlerCount > 0 && (
+                          <span
+                            className="absolute -top-1 -right-1 w-2 h-2 rounded-full border border-[var(--bg)] shadow-2xs"
+                            style={{ backgroundColor: 'var(--acc)' }}
+                          />
+                        )}
+                      </span>
                       <ChevronRight className="w-3.5 h-3.5 opacity-90 shrink-0" />
                     </>
                   ) : (
                     <>
                       <ChevronLeft className="w-3.5 h-3.5 opacity-90 shrink-0" />
-                      <Bot className="w-4 h-4 shrink-0" />
+                      <span className="relative inline-flex items-center justify-center shrink-0">
+                        <Bot className="w-4 h-4 shrink-0" />
+                        {!isStaticDemo && activeButlerCount > 0 && (
+                          <span
+                            className="absolute -top-1 -right-1 w-2 h-2 rounded-full border border-[var(--bg)] shadow-2xs"
+                            style={{ backgroundColor: 'var(--acc)' }}
+                          />
+                        )}
+                      </span>
                     </>
-                  )}
-                  {activeButlerCount > 0 && (
-                    <span
-                      className={`absolute top-1 w-2 h-2 rounded-full border border-[var(--bg)] shadow-2xs ${
-                        butlerFloatingPos.side === 'left' ? 'right-1.5' : 'left-1.5'
-                      }`}
-                      style={{ backgroundColor: 'var(--acc)' }}
-                    />
                   )}
                 </motion.button>
               </motion.div>
@@ -5371,263 +6228,329 @@ export default function App() {
           </AnimatePresence>
         </motion.div>
 
-        {/* 移动端底部弹窗抽屉 */}
+        {/* 移动端底部弹窗抽屉（按需懒加载隔离） */}
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {selectedPkg && (
+              <ProductDetailModal
+                key={`${selectedPkg.id}-${selectedPkgInitialDate ?? 'default'}-${selectedPkgInitialGuests ?? 'default'}-${selectedPkgBookingContext?.id ?? 'browse'}-${activeCouponIntent?.id ?? 'auto'}`}
+                pkg={selectedPkg}
+                appliedTheme={selectedPkg.theme}
+                isSaved={savedPackageIds.includes(selectedPkg.id)}
+                favoriteCount={
+                  getPackageMetrics(selectedPkg.id, savedPackageIds, clickBoosts)
+                    .favoriteCount
+                }
+                initialCheckInDate={selectedPkgInitialDate}
+                initialGuests={selectedPkgInitialGuests}
+                initialTab={selectedPkgInitialTab}
+                bookedOrder={selectedPkgBookingContext ?? undefined}
+                bookings={bookings}
+                coupons={coupons}
+                pointsBalance={pointsBalance}
+                travelers={travelers}
+                preferredCouponId={activeCouponIntent?.id ?? null}
+                isOnline={isOnline}
+                powerSavingMode={powerSavingMode}
+                onToggleSave={handleToggleSave}
+                onClaimCouponCode={handleClaimCouponCode}
+                onAddTraveler={handleSaveTraveler}
+                onOpenButlerModal={(pkgItem) =>
+                  setButlerModalState({ pkg: pkgItem, category: 'consult' })
+                }
+                onOpenOrderReview={(orderId) => {
+                  setSelectedPkg(null);
+                  setSelectedPkgInitialDate(undefined);
+                  setSelectedPkgInitialGuests(undefined);
+                  setSelectedPkgBookingContext(null);
+                  setSelectedPkgInitialTab('details');
+                  setFocusedOrderId(orderId);
+                  switchTab('itinerary');
+                  setReviewOrderRequest({ orderId, nonce: Date.now() });
+                }}
+                onSyncDirectReview={handleSyncDirectReview}
+                onNotify={notify}
+                onBook={handleBookPackage}
+                onClose={() => {
+                  setSelectedPkg(null);
+                  setSelectedPkgInitialDate(undefined);
+                  setSelectedPkgInitialGuests(undefined);
+                  setSelectedPkgBookingContext(null);
+                  setSelectedPkgInitialTab('details');
+                }}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {posterTargetPkg && (
+              <PosterShareModal
+                key={`product-poster-${posterTargetPkg.id}`}
+                mode="product"
+                pkg={posterTargetPkg}
+                appliedTheme={posterTargetPkg.theme}
+                isOnline={isOnline}
+                aiSpecCache={productPosterCache[posterTargetPkg.id] ?? null}
+                onCacheAiSpec={(pkgId, spec) =>
+                  setProductPosterCache((prev) => ({ ...prev, [pkgId]: spec }))
+                }
+                onNotify={notify}
+                onClose={() => setPosterTargetPkg(null)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {aiPlannerOpen && (
+              <AiDiscoveryPlannerModal
+                key="ai-discovery-planner"
+                browsingHistory={browsingHistory}
+                bookings={bookings}
+                savedPackageIds={savedPackageIds}
+                isOnline={isOnline}
+                cachedPlan={cachedAiDiscoveryPlan}
+                onSavePlanCache={setCachedAiDiscoveryPlan}
+                onOpenPackageDetail={handleSelectPackage}
+                onClose={() => setAiPlannerOpen(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {searchOpen && (
+              <SearchFilterModal
+                key="search-modal"
+                initialPreset={searchPreset}
+                isOnline={isOnline}
+                powerSavingMode={powerSavingMode}
+                savedPackageIds={savedPackageIds}
+                clickBoosts={clickBoosts}
+                onToggleSave={handleToggleSave}
+                onSharePoster={(pkg) => setPosterTargetPkg(pkg)}
+                onSelectPackage={handleSelectPackage}
+                onClose={() => setSearchOpen(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {settingsOpen && (
+              <SettingsModal
+                key="global-settings-modal"
+                appTheme={appTheme}
+                isDarkMode={isDarkMode}
+                darkModePreference={darkModePreference}
+                powerSavingMode={powerSavingMode}
+                aiFeaturesEnabled={aiFeaturesEnabled}
+                itineraryLocale={itineraryLocale}
+                autoScrollEnabled={autoScrollEnabled}
+                isMuted={isMuted}
+                isOnline={isOnline}
+                personaEnabled={personaEnabled}
+                recommendationEngineEnabled={recommendationEngineEnabled}
+                onApplyAppTheme={handleApplyAppTheme}
+                onToggleDarkMode={handleToggleDarkModePreference}
+                onTogglePowerSaving={handleTogglePowerSaving}
+                onToggleAiFeatures={handleToggleAiFeatures}
+                onChangeItineraryLocale={handleChangeItineraryLocale}
+                onToggleAutoScroll={handleToggleAutoScroll}
+                onToggleMute={handleToggleMute}
+                onTogglePersona={handleTogglePersona}
+                onToggleRecommendationEngine={handleToggleRecommendationEngine}
+                onClose={() => setSettingsOpen(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {selectedStory && (
+              <StoryDetailModal
+                key={selectedStory.id}
+                story={selectedStory}
+                appliedTheme={selectedStory.theme}
+                onToggleLike={handleToggleStoryLike}
+                onOpenPackage={handleSelectPackage}
+                onClose={() => setSelectedStory(null)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {storyComposerOpen && (
+              <StoryComposerModal
+                key="story-composer"
+                onPublish={handlePublishStory}
+                onClose={() => setStoryComposerOpen(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {!isStaticDemo && qrModalOrderId !== undefined && (
+              <QrPassModal
+                key="qr-pass-modal"
+                bookings={bookings}
+                focusedOrderId={qrModalOrderId ?? undefined}
+                powerSavingMode={powerSavingMode}
+                onToggleStepVerified={handleToggleStepVerified}
+                onOpenInvoiceModal={(order) => openInvoiceModal(order.id)}
+                onOpenReview={(orderId) => {
+                  setQrModalOrderId(undefined);
+                  setFocusedOrderId(orderId);
+                  switchTab('itinerary');
+                  setReviewOrderRequest({ orderId, nonce: Date.now() });
+                }}
+                onClose={() => setQrModalOrderId(undefined)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {!isStaticDemo && activeCheckoutOrder && (
+              <CheckoutPayModal
+                key={`checkout-pay-${activeCheckoutOrder.id}`}
+                order={activeCheckoutOrder}
+                powerSavingMode={powerSavingMode}
+                onConfirmPay={handleConfirmPayment}
+                onPayLater={handlePayLater}
+                onExpireOrder={(id) =>
+                  expireOrCancelOrder(
+                    id,
+                    `待付订单 ${id} 已超时关闭，锁定的优惠券与积分已退回`
+                  )
+                }
+                onCancelPendingOrder={(id) =>
+                  expireOrCancelOrder(id, '已取消待支付订单并释放锁定优惠券与积分')
+                }
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {!isStaticDemo && paymentSuccessOrder && (
+              <PaymentSuccessFlipModal
+                key={`payment-success-flip-${paymentSuccessOrder.order.id}`}
+                order={paymentSuccessOrder.order}
+                earnedPoints={paymentSuccessOrder.earnedPoints}
+                mintedPassCode={paymentSuccessOrder.mintedPassCode}
+                paymentMethod={paymentSuccessOrder.method}
+                powerSavingMode={powerSavingMode}
+                onClose={() => setPaymentSuccessOrder(null)}
+                onOpenQrPass={() => {
+                  const ordId = paymentSuccessOrder.order.id;
+                  setPaymentSuccessOrder(null);
+                  openQrPassModal(ordId);
+                }}
+                onGoToItinerary={() => {
+                  const ordId = paymentSuccessOrder.order.id;
+                  setPaymentSuccessOrder(null);
+                  setFocusedOrderId(ordId);
+                  switchTab('itinerary');
+                }}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {activeRefundOrder && (
+              <RefundModal
+                key={`refund-modal-${activeRefundOrder.id}`}
+                order={activeRefundOrder}
+                powerSavingMode={powerSavingMode}
+                isStaticDemo={isStaticDemo}
+                onContactSupport={() => notify('静态演示版未连接人工客服；此入口不会发送任何请求。', 'warning')}
+                onSubmitRefund={handleSubmitRefund}
+                onWithdrawRefund={handleWithdrawRefund}
+                onAdvanceRefund={handleAdvanceRefund}
+                onClose={() => setRefundOrderId(null)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {notificationsOpen && (
+              <NotificationCenterModal
+                key="notification-center-modal"
+                notifications={notifications}
+                powerSavingMode={powerSavingMode}
+                onMarkRead={(id) =>
+                  setNotifications((prev) =>
+                    prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+                  )
+                }
+                onMarkAllRead={() => {
+                  setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                  notify('已将全部通知标为已读');
+                }}
+                onClearRead={() => {
+                  setNotifications((prev) => prev.filter((n) => !n.read));
+                  notify('已清理已读消息记录');
+                }}
+                onTriggerAction={handleNotificationAction}
+                onClose={() => setNotificationsOpen(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {travelersOpen && (
+              <TravelersModal
+                key="travelers-modal"
+                travelers={travelers}
+                powerSavingMode={powerSavingMode}
+                onSaveTraveler={handleSaveTraveler}
+                onDeleteTraveler={handleDeleteTraveler}
+                onSetDefaultTraveler={handleSetDefaultTraveler}
+                onNotify={notify}
+                onClose={() => setTravelersOpen(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {!isStaticDemo && invoiceModalState && (
+              <InvoiceModal
+                key={`invoice-modal-${invoiceModalState.orderId ?? 'all'}`}
+                bookings={bookings}
+                invoiceTitles={invoiceTitles}
+                initialOrderId={invoiceModalState.orderId}
+                powerSavingMode={powerSavingMode}
+                onIssueInvoice={handleIssueInvoice}
+                onSaveTitle={handleSaveInvoiceTitle}
+                onNotify={notify}
+                onClose={() => setInvoiceModalState(null)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
         <AnimatePresence>
-          {selectedPkg && (
-            <ProductDetailModal
-              key={`${selectedPkg.id}-${selectedPkgInitialDate ?? 'default'}-${selectedPkgInitialGuests ?? 'default'}-${selectedPkgBookingContext?.id ?? 'browse'}-${activeCouponIntent?.id ?? 'auto'}`}
-              pkg={selectedPkg}
-              appliedTheme={selectedPkg.theme}
-              isSaved={savedPackageIds.includes(selectedPkg.id)}
-              favoriteCount={
-                getPackageMetrics(selectedPkg.id, savedPackageIds, clickBoosts)
-                  .favoriteCount
-              }
-              initialCheckInDate={selectedPkgInitialDate}
-              initialGuests={selectedPkgInitialGuests}
-              bookedOrder={selectedPkgBookingContext ?? undefined}
-              bookings={bookings}
-              coupons={coupons}
-              pointsBalance={pointsBalance}
-              travelers={travelers}
-              preferredCouponId={activeCouponIntent?.id ?? null}
-              isOnline={isOnline}
-              powerSavingMode={powerSavingMode}
-              onToggleSave={handleToggleSave}
-              onClaimCouponCode={handleClaimCouponCode}
-              onAddTraveler={handleSaveTraveler}
-              onOpenButlerModal={(pkgItem) =>
-                setButlerModalState({ pkg: pkgItem, category: 'consult' })
-              }
-              onNotify={notify}
-              onBook={handleBookPackage}
-              onClose={() => {
-                setSelectedPkg(null);
-                setSelectedPkgInitialDate(undefined);
-                setSelectedPkgInitialGuests(undefined);
-                setSelectedPkgBookingContext(null);
-              }}
-            />
-          )}
-
-          {posterTargetPkg && (
-            <ProductPosterModal
-              key={`product-poster-${posterTargetPkg.id}`}
-              pkg={posterTargetPkg}
-              isOnline={isOnline}
-              cachedSpec={productPosterCache[posterTargetPkg.id]}
-              onCacheSpec={(pkgId, spec) =>
-                setProductPosterCache((prev) => ({ ...prev, [pkgId]: spec }))
-              }
-              onNotify={notify}
-              onClose={() => setPosterTargetPkg(null)}
-            />
-          )}
-
-          {aiPlannerOpen && (
-            <AiDiscoveryPlannerModal
-              key="ai-discovery-planner"
-              browsingHistory={browsingHistory}
-              bookings={bookings}
-              savedPackageIds={savedPackageIds}
-              isOnline={isOnline}
-              cachedPlan={cachedAiDiscoveryPlan}
-              onSavePlanCache={setCachedAiDiscoveryPlan}
-              onOpenPackageDetail={handleSelectPackage}
-              onClose={() => setAiPlannerOpen(false)}
-            />
-          )}
-
-          {searchOpen && (
-            <SearchFilterModal
-              key="search-modal"
-              initialPreset={searchPreset}
-              isOnline={isOnline}
-              savedPackageIds={savedPackageIds}
-              clickBoosts={clickBoosts}
-              onToggleSave={handleToggleSave}
-              onSharePoster={(pkg) => setPosterTargetPkg(pkg)}
-              onSelectPackage={(pkg, preferredDate, preferredGuests) =>
-                handleSelectPackage(pkg, preferredDate, undefined, preferredGuests)
-              }
-              onClose={() => setSearchOpen(false)}
-            />
-          )}
-
-          {settingsOpen && (
-            <SettingsModal
-              key="global-settings-modal"
-              appTheme={appTheme}
-              isDarkMode={isDarkMode}
-              darkModePreference={darkModePreference}
-              powerSavingMode={powerSavingMode}
-              aiFeaturesEnabled={aiFeaturesEnabled}
-              itineraryLocale={itineraryLocale}
-              autoScrollEnabled={autoScrollEnabled}
-              isMuted={isMuted}
-              isOnline={isOnline}
-              personaEnabled={personaEnabled}
-              recommendationEngineEnabled={recommendationEngineEnabled}
-              onApplyAppTheme={handleApplyAppTheme}
-              onToggleDarkMode={handleToggleDarkModePreference}
-              onTogglePowerSaving={handleTogglePowerSaving}
-              onToggleAiFeatures={handleToggleAiFeatures}
-              onChangeItineraryLocale={handleChangeItineraryLocale}
-              onToggleAutoScroll={handleToggleAutoScroll}
-              onToggleMute={handleToggleMute}
-              onTogglePersona={handleTogglePersona}
-              onToggleRecommendationEngine={handleToggleRecommendationEngine}
-              onClose={() => setSettingsOpen(false)}
-            />
-          )}
-
-          {selectedStory && (
-            <StoryDetailModal
-              key={selectedStory.id}
-              story={selectedStory}
-              appliedTheme={selectedStory.theme}
-              onToggleLike={handleToggleStoryLike}
-              onOpenPackage={handleSelectPackage}
-              onClose={() => setSelectedStory(null)}
-            />
-          )}
-
-          {storyComposerOpen && (
-            <StoryComposerModal
-              key="story-composer"
-              onPublish={handlePublishStory}
-              onClose={() => setStoryComposerOpen(false)}
-            />
-          )}
-
-          {qrModalOrderId !== undefined && (
-            <QrPassModal
-              key="qr-pass-modal"
-              bookings={bookings}
-              focusedOrderId={qrModalOrderId ?? undefined}
-              powerSavingMode={powerSavingMode}
-              onToggleStepVerified={handleToggleStepVerified}
-              onOpenInvoiceModal={(order) =>
-                setInvoiceModalState({ orderId: order.id })
-              }
-              onOpenReview={(orderId) => {
-                setQrModalOrderId(undefined);
-                setFocusedOrderId(orderId);
-                switchTab('itinerary');
-                setReviewOrderRequest({ orderId, nonce: Date.now() });
-              }}
-              onClose={() => setQrModalOrderId(undefined)}
-            />
-          )}
-
-          {activeCheckoutOrder && (
-            <CheckoutPayModal
-              key={`checkout-pay-${activeCheckoutOrder.id}`}
-              order={activeCheckoutOrder}
-              powerSavingMode={powerSavingMode}
-              onConfirmPay={handleConfirmPayment}
-              onPayLater={handlePayLater}
-              paymentAttempt={activeCheckoutPaymentAttempt}
-              onSimulateResultUnknown={handleSimulatePaymentUnknown}
-              onCheckPaymentStatus={handleCheckDemoPaymentStatus}
-              onEndDemoAttempt={handleEndDemoPaymentAttempt}
-              onContactSupport={handleContactSupportForDemo}
-              onExpireOrder={(id) =>
-                expireOrCancelOrder(
-                  id,
-                  `待付订单 ${id} 已超时关闭，锁定的优惠券与积分已退回`
-                )
-              }
-              onCancelPendingOrder={(id) =>
-                expireOrCancelOrder(id, '已取消待支付订单并释放锁定优惠券与积分')
-              }
-            />
-          )}
-
-          {paymentSuccessOrder && (
-            <PaymentSuccessFlipModal
-              key={`payment-success-flip-${paymentSuccessOrder.order.id}`}
-              order={paymentSuccessOrder.order}
-              earnedPoints={paymentSuccessOrder.earnedPoints}
-              mintedPassCode={paymentSuccessOrder.mintedPassCode}
-              paymentMethod={paymentSuccessOrder.method}
-              powerSavingMode={powerSavingMode}
-              onClose={() => setPaymentSuccessOrder(null)}
-              onOpenQrPass={() => {
-                const ordId = paymentSuccessOrder.order.id;
-                setPaymentSuccessOrder(null);
-                setQrModalOrderId(ordId);
-              }}
-              onGoToItinerary={() => {
-                const ordId = paymentSuccessOrder.order.id;
-                setPaymentSuccessOrder(null);
-                setFocusedOrderId(ordId);
-                switchTab('itinerary');
-              }}
-            />
-          )}
-
-          {activeRefundOrder && (
-            <RefundModal
-              key={`refund-modal-${activeRefundOrder.id}`}
-              order={activeRefundOrder}
-              powerSavingMode={powerSavingMode}
-              onSubmitRefund={handleSubmitRefund}
-              onWithdrawRefund={handleWithdrawRefund}
-              onAdvanceRefund={handleAdvanceRefund}
-              onClose={() => setRefundOrderId(null)}
-            />
-          )}
-
-          {notificationsOpen && (
-            <NotificationCenterModal
-              key="notification-center-modal"
-              notifications={notifications}
-              powerSavingMode={powerSavingMode}
-              onMarkRead={(id) =>
-                setNotifications((prev) =>
-                  prev.map((n) => (n.id === id ? { ...n, read: true } : n))
-                )
-              }
-              onMarkAllRead={() => {
-                setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-                notify('已将全部通知标为已读');
-              }}
-              onClearRead={() => {
-                setNotifications((prev) => prev.filter((n) => !n.read));
-                notify('已清理已读消息记录');
-              }}
-              onTriggerAction={handleNotificationAction}
-              onClose={() => setNotificationsOpen(false)}
-            />
-          )}
-
-          {travelersOpen && (
-            <TravelersModal
-              key="travelers-modal"
-              travelers={travelers}
-              powerSavingMode={powerSavingMode}
-              onSaveTraveler={handleSaveTraveler}
-              onDeleteTraveler={handleDeleteTraveler}
-              onSetDefaultTraveler={handleSetDefaultTraveler}
-              onNotify={notify}
-              onClose={() => setTravelersOpen(false)}
-            />
-          )}
-
-          {invoiceModalState && (
-            <InvoiceModal
-              key={`invoice-modal-${invoiceModalState.orderId ?? 'all'}`}
-              bookings={bookings}
-              invoiceTitles={invoiceTitles}
-              initialOrderId={invoiceModalState.orderId}
-              powerSavingMode={powerSavingMode}
-              onIssueInvoice={handleIssueInvoice}
-              onSaveTitle={handleSaveInvoiceTitle}
-              onNotify={notify}
-              onClose={() => setInvoiceModalState(null)}
-            />
-          )}
 
           {butlerModalState && (
             <ButlerServiceModal
@@ -5656,11 +6579,9 @@ export default function App() {
                 switchTab('itinerary');
               }}
               onToggleStepVerified={handleToggleStepVerified}
-              onOpenQrModal={(order) => setQrModalOrderId(order.id)}
+              onOpenQrModal={(order) => openQrPassModal(order.id)}
               onSelectPackage={(pkg) => setSelectedPkg(pkg)}
-              onOpenInvoiceModal={(orderId) =>
-                setInvoiceModalState({ orderId: orderId ?? null })
-              }
+              onOpenInvoiceModal={(orderId) => openInvoiceModal(orderId ?? null)}
               onNotify={notify}
               onClose={() => setButlerModalState(null)}
             />
@@ -5910,13 +6831,31 @@ export default function App() {
                 <div className="space-y-2">
                   <button
                     type="button"
-                    onClick={handlePrepareSafeDateReprice}
+                    onClick={() => {
+                      const {
+                        pkg,
+                        guests,
+                        pricing,
+                        appliedCoupon,
+                        selectedTravelers,
+                        report,
+                      } = pendingBookingConflict;
+                      setPendingBookingConflict(null);
+                      finalizeBookPackage(
+                        pkg,
+                        report.recommendedSafeDate,
+                        guests,
+                        pricing,
+                        appliedCoupon,
+                        selectedTravelers
+                      );
+                    }}
                     className="w-full min-h-[44px] py-3 rounded-full text-xs font-extrabold text-white cursor-pointer inline-flex items-center justify-center gap-1.5"
                     style={{ backgroundColor: 'var(--pri-d)' }}
                   >
                     <Calendar className="w-4 h-4" />
                     <span>
-                      查看推荐日期新估价 ({pendingBookingConflict.report.recommendedSafeDate})
+                      改期至推荐日期 ({pendingBookingConflict.report.recommendedSafeDate})
                     </span>
                   </button>
                   <div className="grid grid-cols-2 gap-2">
@@ -5956,85 +6895,6 @@ export default function App() {
                 </div>
             </MotionSheet>
           )}
-
-          {pendingBookingReprice && (
-            <MotionSheet
-              key="booking-reprice-confirm-sheet"
-              onClose={() => setPendingBookingReprice(null)}
-              ariaLabel="推荐日期重新估价确认"
-              powerSavingMode={powerSavingMode}
-              sheetClassName="bg-white dark:bg-[#131d1b] w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[640px] rounded-t-3xl px-4 sm:px-6 pt-2.5 pb-5 space-y-4 shadow-2xl border-t border-[var(--line)]"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-[11px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)]">推荐日期 · 重新估价</div>
-                  <h2 className="mt-1 text-base font-extrabold text-[var(--tx)]">先核对变化，再继续预订</h2>
-                  <p className="mt-1 text-[11px] text-[var(--tx2)]">日期 {pendingBookingReprice.originalDate} → {pendingBookingReprice.suggestedDate} · {pendingBookingReprice.guests}</p>
-                </div>
-                <button
-                  type="button"
-                  aria-label="关闭价格确认"
-                  onClick={() => setPendingBookingReprice(null)}
-                  className="w-9 h-9 rounded-full bg-[var(--bg)] text-[var(--tx2)] flex items-center justify-center cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="rounded-2xl bg-[var(--bg)] p-4 space-y-3">
-                <div className="flex items-end justify-between gap-3">
-                  <div>
-                    <div className="text-[10px] text-[var(--tx3)]">原日期估价</div>
-                    <div className="text-base font-bold text-[var(--tx2)] tabular-nums">¥{pendingBookingReprice.previousPricing.snapshot.finalPayable.toLocaleString()}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-[10px] text-[var(--tx3)]">推荐日期新估价</div>
-                    <div className="text-2xl font-extrabold text-[var(--acc)] tabular-nums">¥{pendingBookingReprice.revisedPricing.snapshot.finalPayable.toLocaleString()}</div>
-                  </div>
-                </div>
-                <div className={`rounded-xl px-3 py-2 text-xs font-extrabold text-center ${pendingBookingReprice.revisedPricing.snapshot.finalPayable > pendingBookingReprice.previousPricing.snapshot.finalPayable ? 'bg-rose-50 dark:bg-rose-950/35 text-rose-700 dark:text-rose-200' : 'bg-emerald-50 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-200'}`}>
-                  价格差额 {pendingBookingReprice.revisedPricing.snapshot.finalPayable > pendingBookingReprice.previousPricing.snapshot.finalPayable ? '+' : pendingBookingReprice.revisedPricing.snapshot.finalPayable < pendingBookingReprice.previousPricing.snapshot.finalPayable ? '−' : ''}¥{Math.abs(pendingBookingReprice.revisedPricing.snapshot.finalPayable - pendingBookingReprice.previousPricing.snapshot.finalPayable).toLocaleString()}
-                </div>
-                <div className="space-y-2 text-[11px]">
-                  <div className="flex justify-between gap-3"><span className="text-[var(--tx2)]">优惠券</span><span className="text-right font-semibold text-[var(--tx)]">{pendingBookingReprice.previousCoupon?.title ?? '未使用'}（−¥{pendingBookingReprice.previousPricing.snapshot.couponDiscount.toLocaleString()}） → {pendingBookingReprice.previousCoupon ? pendingBookingReprice.revisedCoupon?.title ?? '原券不再适用' : '未使用'}（−¥{pendingBookingReprice.revisedPricing.snapshot.couponDiscount.toLocaleString()}）</span></div>
-                  <div className="flex justify-between gap-3"><span className="text-[var(--tx2)]">积分抵扣</span><span className="font-semibold text-[var(--tx)]">¥{pendingBookingReprice.previousPricing.snapshot.pointsDiscount.toLocaleString()} → ¥{pendingBookingReprice.revisedPricing.snapshot.pointsDiscount.toLocaleString()}</span></div>
-                  <div className="flex justify-between gap-3"><span className="text-[var(--tx2)]">出行人</span><span className="font-semibold text-[var(--tx)]">保留已选 {pendingBookingReprice.selectedTravelers?.length ?? 0} 位</span></div>
-                </div>
-              </div>
-
-              <div role="note" className="rounded-xl border border-amber-200 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-950/30 p-3 text-[10.5px] leading-relaxed text-amber-950 dark:text-amber-100">
-                这是按原型规则重新计算的本地估价，不是实时商家报价；库存与最终价格仍待商家确认。只有确认下方按钮后才会生成订单。
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPendingBookingReprice(null)}
-                  className="min-h-[44px] rounded-full bg-[var(--bg)] border border-[var(--line)] text-[var(--tx2)] text-xs font-bold cursor-pointer"
-                >
-                  返回日期选择
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const choice = pendingBookingReprice;
-                    setPendingBookingReprice(null);
-                    finalizeBookPackage(
-                      choice.pkg,
-                      choice.suggestedDate,
-                      choice.guests,
-                      choice.revisedPricing,
-                      choice.revisedCoupon,
-                      choice.selectedTravelers
-                    );
-                  }}
-                  className="min-h-[44px] rounded-full bg-[var(--pri-d)] text-white text-xs font-extrabold cursor-pointer"
-                >
-                  确认新估价并继续
-                </button>
-              </div>
-            </MotionSheet>
-          )}
         </AnimatePresence>
 
         <BookmarkFlyOverlay
@@ -6065,7 +6925,7 @@ export default function App() {
                 duration: powerSavingMode ? 0.28 : 1.35,
                 ease: APPLE_EASE,
               }}
-              className="pointer-events-none fixed inset-y-0 left-1/2 -translate-x-1/2 w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[1280px] z-40 overflow-hidden will-change-transform"
+              className="pointer-events-none fixed inset-y-0 left-1/2 -translate-x-1/2 w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[640px] z-40 overflow-hidden will-change-transform"
             >
               <div
                 className="absolute inset-0"
@@ -6091,6 +6951,42 @@ export default function App() {
                       : 'color-mix(in srgb, var(--pri) 22%, transparent)',
                 }}
               />
+              {reviewFeedbackPulse.rating === 5 && !powerSavingMode && (
+                <div className="absolute top-[22%] left-1/2 -translate-x-1/2">
+                  {[
+                    { dx: -68, dy: -42, size: 5, color: '#FBBF24', delay: 0.02 },
+                    { dx: -38, dy: -66, size: 4, color: '#FDE68A', delay: 0.06 },
+                    { dx: 0, dy: -76, size: 5.5, color: '#F59E0B', delay: 0.04 },
+                    { dx: 42, dy: -62, size: 4, color: '#FBBF24', delay: 0.08 },
+                    { dx: 72, dy: -36, size: 5, color: '#FDE68A', delay: 0.03 },
+                    { dx: -52, dy: 24, size: 3.5, color: '#34D399', delay: 0.07 },
+                    { dx: 54, dy: 26, size: 3.5, color: '#34D399', delay: 0.05 },
+                    { dx: 18, dy: -38, size: 3.5, color: '#FFFFFF', delay: 0.09 },
+                  ].map((dot, idx) => (
+                    <motion.span
+                      key={idx}
+                      initial={{ x: 0, y: 0, scale: 0.2, opacity: 0 }}
+                      animate={{
+                        x: dot.dx,
+                        y: dot.dy,
+                        scale: [0.3, 1.15, 0.4],
+                        opacity: [0, 0.95, 0],
+                      }}
+                      transition={{
+                        duration: 0.85,
+                        delay: dot.delay,
+                        ease: APPLE_EASE,
+                      }}
+                      style={{
+                        width: `${dot.size}px`,
+                        height: `${dot.size}px`,
+                        backgroundColor: dot.color,
+                      }}
+                      className="absolute rounded-full will-change-transform"
+                    />
+                  ))}
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

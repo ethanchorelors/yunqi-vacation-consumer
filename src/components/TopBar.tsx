@@ -68,7 +68,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <>
       {/* 移动端紧凑顶栏（56px） */}
-      <header className="sticky top-0 z-40 pt-[env(safe-area-inset-top,0px)] bg-white/95 dark:bg-[#121c1a]/95 backdrop-blur-md shadow-[0_1px_0_var(--line2)]">
+      <header className="sticky top-0 z-40 pt-[env(safe-area-inset-top,0px)] bg-white/95 dark:bg-[#121c1a]/95 backdrop-blur-md shadow-[0_1px_0_var(--line2)]" style={{ top: 'var(--static-demo-banner-height, 0px)' }}>
         <div className="flex items-center justify-between px-4 sm:px-6 lg:px-8 h-14">
           <motion.button
             type="button"
@@ -97,7 +97,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 className="relative w-11 min-h-[44px] rounded-full flex items-center justify-center text-[var(--tx2)] hover:text-[var(--tx)] hover:bg-[var(--pri-xl)] transition-colors cursor-pointer"
               >
                 <span className="w-6 h-6 flex items-center justify-center">
-                  <Bell className="w-[18px] h-[18px]" strokeWidth={1.65} />
+                  <Bell className="w-[18px] h-[18px]" strokeWidth={1.5} />
                 </span>
                 {unreadNotificationCount > 0 && (
                   <motion.span
@@ -138,7 +138,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               }`}
             >
               <span className="w-6 h-6 flex items-center justify-center">
-                <SlidersHorizontal className="w-[18px] h-[18px]" strokeWidth={1.65} />
+                <SlidersHorizontal className="w-[18px] h-[18px]" strokeWidth={1.5} />
               </span>
               {(powerSavingMode || isDarkMode) && (
                 <span
@@ -155,17 +155,16 @@ export const TopBar: React.FC<TopBarProps> = ({
               {...TAP_SPRING_PROPS}
               onClick={onOpenQr}
               aria-label="出示统一核销码"
-              className="inline-flex items-center justify-center gap-1 px-3 h-9 rounded-full text-xs font-bold text-white whitespace-nowrap shrink-0 cursor-pointer"
-              style={{ backgroundColor: 'var(--pri-d)' }}
+              className="inline-flex items-center justify-center gap-1 px-3 h-9 rounded-full text-xs font-semibold bg-[var(--pri-d)] text-white dark:bg-[var(--pri)] dark:text-[#0b0c0e] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <QrCode className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <QrCode className="w-[18px] h-[18px] shrink-0" strokeWidth={1.5} />
               <span>核销码</span>
             </motion.button>
           </div>
         </div>
       </header>
 
-      {/* 移动端底部拇指导航栏（56px，滑动时隐藏，停止滑动后自然恢复） */}
+      {/* 移动端底部拇指导航栏（56px，滚动时保持可见） */}
       <motion.nav
         aria-label="底部导航"
         aria-hidden={isTabBarHidden || undefined}
@@ -295,7 +294,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     transition={APPLE_SPRING_SNAPPY}
                     className="relative z-10 w-6 h-6 flex items-center justify-center"
                   >
-                    <Icon className="w-[18px] h-[18px]" strokeWidth={1.65} />
+                    <Icon className="w-[18px] h-[18px]" strokeWidth={1.5} />
                   </motion.span>
 
                   {/* 图标下方细微动态指示线 */}

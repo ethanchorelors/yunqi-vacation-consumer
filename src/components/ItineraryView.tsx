@@ -35,6 +35,7 @@ import { PACKAGES, THEME_LIBRARY } from '../data/resortData';
 import {
   BookingOrder,
   BookingReview,
+  BookingReviewDimensions,
   ButlerServiceCategory,
   ButlerServiceRequest,
   CollabInviteSession,
@@ -54,6 +55,7 @@ import {
 } from '../utils/commuteEstimator';
 import { exportItineraryIcs } from '../utils/exportItineraryIcs';
 import { exportItineraryPdf } from '../utils/exportItineraryPdf';
+import { isStaticDemo } from '../utils/staticDemo';
 import {
   DateRange,
   formatYmd,
@@ -74,8 +76,6 @@ import {
   WEEKDAYS_BY_LOCALE,
 } from '../utils/itineraryI18n';
 import { buildUserTravelPreferences } from '../utils/userPreferences';
-import { buildItineraryLocalGuide } from '../utils/localVacationGuide';
-import { readLocalOrderReviewDraft } from '../utils/localOrderReviewDrafts';
 import {
   playOrderCompletionFireworksSound,
   triggerHapticFeedback,
@@ -84,6 +84,9 @@ import { APPLE_EASE, APPLE_SPRING_SNAPPY } from '../utils/motionPrimitives';
 import {
   CalendarSpecialDay,
   detectCalendarSpecialDay,
+  detectStatutoryHoliday,
+  detectUpcomingStatutoryHoliday,
+  HolidaySpec,
 } from '../utils/holidayAtmosphere';
 import {
   DESTINATION_WEATHER_PROFILES,
@@ -99,6 +102,7 @@ import { ItineraryStepDrawer } from './ItineraryStepDrawer';
 import { OrderCompletionFireworks } from './OrderCompletionFireworks';
 import { OrderCountdownBanner } from './OrderCountdownBanner';
 import { OrderRouteMinimap } from './OrderRouteMinimap';
+import { StatutoryHolidayCountdown } from './StatutoryHolidayCountdown';
 import { TimelineReorderModal } from './TimelineReorderModal';
 
 const LazyOrderCardSecondarySection = lazy(() =>
@@ -116,9 +120,9 @@ const LazyItineraryRouteMapModal = lazy(() =>
     default: m.ItineraryRouteMapModal,
   }))
 );
-const LazyOrderPosterModal = lazy(() =>
-  import('./OrderPosterModal').then((m) => ({
-    default: m.OrderPosterModal,
+const LazyPosterShareModal = lazy(() =>
+  import('./PosterShareModal').then((m) => ({
+    default: m.PosterShareModal,
   }))
 );
 const LazyWeatherAdjustmentModal = lazy(() =>
@@ -145,6 +149,7 @@ interface ItineraryViewProps {
   locale?: ItineraryLocale;
   autoScrollEnabled?: boolean;
   hideFloatingBroadcast?: boolean;
+  statutoryHoliday?: HolidaySpec | boolean | null;
   onToggleStepVerified: (
     orderId: string,
     stepId: string,
@@ -164,7 +169,7 @@ interface ItineraryViewProps {
     nextSteps: ItineraryStep[],
     customMessage?: string
   ) => void;
-  onSubmitReview: (orderId: string, review: BookingReview) => boolean;
+  onSubmitReview: (orderId: string, review: BookingReview) => void;
   onAddOrderPhoto: (orderId: string, photo: OrderMemoryPhoto) => void;
   onUpdateOrderPhoto: (
     orderId: string,
@@ -455,6 +460,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
   aiFeaturesEnabled = true,
   locale = 'zh',
   autoScrollEnabled = true,
+  statutoryHoliday = null,
   onToggleStepVerified,
   onCancelOrder,
   onArchiveCompletedOrder,
@@ -516,6 +522,13 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
     }
   }, [dateRange]);
   const [now, setNow] = useState<Date>(() => new Date());
+  const resolvedStatutoryHoliday = useMemo(
+    () =>
+      statutoryHoliday ??
+      detectStatutoryHoliday(now) ??
+      detectUpcomingStatutoryHoliday(now),
+    [statutoryHoliday, now]
+  );
   const [toastDismissedKey, setToastDismissedKey] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     try {
@@ -536,6 +549,14 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
 
   const [reviewTarget, setReviewTarget] = useState<BookingOrder | null>(null);
   const [draftRating, setDraftRating] = useState<number>(5);
+  const [draftDimensions, setDraftDimensions] =
+    useState<BookingReviewDimensions>({
+      service: 5,
+      environment: 5,
+      transport: 5,
+      facilities: 5,
+    });
+  const [dimensionsCustomized, setDimensionsCustomized] = useState(false);
   const [draftComment, setDraftComment] = useState('');
   const [draftTags, setDraftTags] = useState<string[]>([]);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -710,11 +731,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
           [orderId]: Date.now(),
         }));
         onNotify(
-          targetOrder.isDemoOrder
-            ? isEn
-              ? `Demo steps for "${translatePackageTitle(targetOrder.packageTitle, locale)}" are marked complete; no real payment or merchant verification occurred.`
-              : `「${targetOrder.packageTitle}」的演示节点已全部标记完成；未发生实际支付、核销或商家履约。`
-            : isEn
+          isEn
             ? `All vouchers verified! "${translatePackageTitle(targetOrder.packageTitle, locale)}" is now completed.`
             : `「${targetOrder.packageTitle}」全部子券核销完成，订单已转为已完成！`
         );
@@ -777,7 +794,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
   const handleFetchSnapshotTags = async (order: BookingOrder) => {
     if (snapshotLoadingId) return;
     if (!isOnline) {
-      onNotify('离线状态暂无法调用 Gemini 生成行程快照', 'warning');
+      onNotify('离线状态暂无法调用智能行程快照，请联网后重试', 'warning');
       return;
     }
     setSnapshotLoadingId(order.id);
@@ -1120,19 +1137,6 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
       ),
     [bookings]
   );
-  const localGuideOrder = useMemo(() => {
-    const candidates = activeBookings
-      .filter((order) => order.status === 'active' || order.status === 'pending_payment')
-      .slice()
-      .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate));
-    return candidates.find((order) => order.id === focusedOrderId) ?? candidates[0] ?? null;
-  }, [activeBookings, focusedOrderId]);
-  const localGuidePackage = localGuideOrder
-    ? PACKAGES.find((pkg) => pkg.id === localGuideOrder.packageId)
-    : undefined;
-  const localItineraryGuide = localGuideOrder
-    ? buildItineraryLocalGuide(localGuideOrder, localGuidePackage)
-    : null;
 
   // 实时检测过期未核销或跨订单时间重叠的行程活动
   const conflicts = useMemo(() => {
@@ -1146,7 +1150,6 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
     }[] = [];
 
     activeBookings.forEach((order) => {
-      if (order.isDemoOrder) return;
       order.steps.forEach((step) => {
         if (step.verified) return;
         const sch = getStepSchedule(order, step);
@@ -1605,11 +1608,20 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-    if (targetOrder.status === 'completed') {
-      const existingDraft = readLocalOrderReviewDraft(targetOrder.id) ?? targetOrder.review;
-      setDraftRating(existingDraft?.rating ?? 5);
-      setDraftComment(existingDraft?.comment ?? '');
-      setDraftTags(existingDraft?.tags ?? []);
+    if (targetOrder.status !== 'cancelled' && isOrderCompleted(targetOrder)) {
+      const baseRating = targetOrder.review?.rating ?? 5;
+      setDraftRating(baseRating);
+      setDraftDimensions(
+        targetOrder.review?.dimensions ?? {
+          service: baseRating,
+          environment: baseRating,
+          transport: baseRating,
+          facilities: baseRating,
+        }
+      );
+      setDimensionsCustomized(Boolean(targetOrder.review?.dimensions));
+      setDraftComment(targetOrder.review?.comment ?? '');
+      setDraftTags(targetOrder.review?.tags ?? []);
       setReviewError(null);
       setReviewTarget(targetOrder);
     }
@@ -1830,14 +1842,19 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
   };
 
   const openReviewModal = (order: BookingOrder) => {
-    if (order.status !== 'completed') {
-      onNotify('行程/订单完成后，才可撰写评价草稿。', 'warning');
-      return;
-    }
-    const existingDraft = readLocalOrderReviewDraft(order.id) ?? order.review;
-    setDraftRating(existingDraft?.rating ?? 5);
-    setDraftComment(existingDraft?.comment ?? '');
-    setDraftTags(existingDraft?.tags ?? []);
+    const baseRating = order.review?.rating ?? 5;
+    setDraftRating(baseRating);
+    setDraftDimensions(
+      order.review?.dimensions ?? {
+        service: baseRating,
+        environment: baseRating,
+        transport: baseRating,
+        facilities: baseRating,
+      }
+    );
+    setDimensionsCustomized(Boolean(order.review?.dimensions));
+    setDraftComment(order.review?.comment ?? '');
+    setDraftTags(order.review?.tags ?? []);
     setReviewError(null);
     setReviewTarget(order);
   };
@@ -1918,43 +1935,14 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
         )}
       </div>
 
-      {localGuideOrder && localItineraryGuide && (
-        <section aria-label={isEn ? 'Local itinerary assistant demo' : '行程小管家本地演示'} className="rounded-2xl border border-[var(--pri)]/25 bg-gradient-to-br from-[var(--pri-xl)]/80 to-[var(--card)] p-3.5">
-          <div className="flex items-start gap-2.5">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--pri-d)] text-white"><Sparkles className="h-4 w-4" /></span>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="text-[12px] font-extrabold text-[var(--tx)]">行程小管家 · {localGuideOrder.isDemoOrder ? '演示样例' : '本地建议'}</h2>
-                <span className="rounded-full border border-[var(--pri)]/25 bg-[var(--card)] px-2 py-0.5 text-[9px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)]">本地规则演示</span>
-              </div>
-              <p className="mt-1 text-[9.5px] font-bold text-[var(--pri-d)] dark:text-[var(--pri)]">{localGuideOrder.packageTitle} · {localGuideOrder.guests} · {localGuideOrder.checkInDate}</p>
-              <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--tx2)]">
-                {localGuideOrder.checkInDate < todayYmd
-                  ? '这笔行程日期已过。下面仅演示小管家如何把同行场景、套餐权益和行程节点串在一起，不代表实际履约或服务状态。'
-                  : `按「${localItineraryGuide.sceneLabel}」为你整理：先看 ${localGuideOrder.status === 'pending_payment' ? '待确认信息' : localItineraryGuide.nextStepTitle}，再核对节点与权益安排。`}
-              </p>
-              <div className="mt-2 grid gap-1.5 rounded-xl border border-[var(--line2)] bg-[var(--card)]/80 px-2.5 py-2 sm:grid-cols-2">
-                <div className="min-w-0">
-                  <div className="text-[9px] font-extrabold text-[var(--tx)]">当前套餐权益</div>
-                  <div className="mt-0.5 truncate text-[9px] text-[var(--tx2)]">{localItineraryGuide.serviceSummary}</div>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[9px] font-extrabold text-[var(--tx)]">示例中的下一节点</div>
-                  <div className="mt-0.5 truncate text-[9px] text-[var(--tx2)]">{localItineraryGuide.nextStepTime}</div>
-                </div>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-                {localItineraryGuide.tips.map((tip) => <span key={tip} className="inline-flex items-start gap-1 text-[9px] leading-relaxed text-[var(--tx2)]"><CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-[var(--pri)]" />{tip}</span>)}
-              </div>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line2)] pt-2">
-                <p className="text-[8.5px] leading-relaxed text-[var(--tx3)]">只使用本机行程与套餐资料生成提示 · 不查询在线天气、实时库存或在线 AI</p>
-                {localGuidePackage && onSelectPackage && (
-                  <button type="button" onClick={() => onSelectPackage(localGuidePackage, localGuideOrder.checkInDate, localGuideOrder)} className="inline-flex min-h-[31px] shrink-0 items-center gap-1 rounded-full bg-[var(--pri-d)] px-2.5 text-[9px] font-extrabold text-white">回看套餐权益 <ArrowRight className="h-3 w-3" /></button>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
+      {isStaticDemo && (
+        <div
+          role="note"
+          className="rounded-xl border border-[var(--line)] bg-[var(--card)] px-3 py-2 text-[10.5px] leading-relaxed text-[var(--tx2)]"
+        >
+          <strong className="mr-1 text-[var(--tx)]">静态演示</strong>
+          订单、核销和服务状态为本机样例；路线、接驳联系、提醒与同伴分享仅演示交互，不会实时导航、联系商家、发送提醒或跨设备/云端同步。离线仅可查看已缓存页面与本机记录。
+        </div>
       )}
 
       {/* 同伴协同核销模式横幅 */}
@@ -2383,6 +2371,36 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
           )}
         </div>
 
+        {Boolean(resolvedStatutoryHoliday) && (
+          <StatutoryHolidayCountdown
+            statutoryHoliday={resolvedStatutoryHoliday}
+            embedded
+            isFilterActive={Boolean(
+              dateRange &&
+                detectCalendarSpecialDay(dateRange.start)?.key ===
+                  (typeof resolvedStatutoryHoliday === 'object' &&
+                  resolvedStatutoryHoliday
+                    ? resolvedStatutoryHoliday.key
+                    : undefined)
+            )}
+            powerSavingMode={powerSavingMode}
+            onExploreHoliday={(_, info) => {
+              if (!info) return;
+              const startParts = parseDateParts(info.startYmd);
+              if (startParts) {
+                setViewMonth({ year: startParts.year, month: startParts.month });
+              }
+              setDateRange((prev) =>
+                prev &&
+                prev.start === info.startYmd &&
+                prev.end === info.endYmd
+                  ? null
+                  : { start: info.startYmd, end: info.endYmd }
+              );
+            }}
+          />
+        )}
+
         {/* 选中日期后的动态场景响应条：根据是否有未出行行程展示差异化文案、月内节点占比与快捷入口 */}
         <AnimatePresence initial={false}>
           {dateSelectionContext && (
@@ -2418,24 +2436,28 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                     >
                       {dateSelectionContext.kind === 'pending'
                         ? isEn
-                          ? dateSelectionContext.focusOrder?.isDemoOrder ? 'Demo itinerary preview' : 'Upcoming Trip'
-                          : dateSelectionContext.focusOrder?.isDemoOrder ? '演示行程预览' : '待出行行程'
+                          ? 'Upcoming Trip'
+                          : '待出行行程'
                         : dateSelectionContext.kind === 'pending_payment'
-                        ? isEn
-                          ? dateSelectionContext.pendingPaymentOrders[0]?.isDemoOrder ? 'Demo awaiting confirmation' : 'Awaiting Payment'
-                          : dateSelectionContext.pendingPaymentOrders[0]?.isDemoOrder ? '待确认演示' : '待支付锁单'
+                        ? isStaticDemo
+                          ? isEn
+                            ? 'Demo Order'
+                            : '本机演示订单'
+                          : isEn
+                            ? 'Awaiting Payment'
+                            : '待支付锁单'
                         : dateSelectionContext.kind === 'completed_unreviewed'
                         ? isEn
-                          ? dateSelectionContext.unreviewedCompleted[0]?.isDemoOrder ? 'Demo steps marked · no service' : 'Ready for Review'
-                          : dateSelectionContext.unreviewedCompleted[0]?.isDemoOrder ? '演示节点已标记 · 未实际履约' : '已核销 · 待评价'
+                          ? 'Ready for Review'
+                          : '已核销 · 待评价'
                         : dateSelectionContext.kind === 'completed_done'
                         ? isEn
-                          ? dateSelectionContext.completedOrders[0]?.isDemoOrder ? 'Demo flow ended' : 'Completed Memory'
-                          : dateSelectionContext.completedOrders[0]?.isDemoOrder ? '演示流程已结束' : '已圆满完成'
+                          ? 'Completed Memory'
+                          : '已圆满完成'
                         : dateSelectionContext.kind === 'refund_only'
                         ? isEn
-                          ? 'After-Sales Record'
-                          : '售后记录'
+                          ? 'Refund / After-Sales'
+                          : '售后 / 已退款'
                         : dateSelectionContext.kind === 'cancelled_only'
                         ? isEn
                           ? 'Cancelled'
@@ -2511,11 +2533,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                     {dateSelectionContext.kind === 'pending' &&
                     dateSelectionContext.focusOrder
                       ? isEn
-                        ? dateSelectionContext.focusOrder.isDemoOrder
-                          ? `Local demo itinerary preview for "${translatePackageTitle(dateSelectionContext.focusOrder.packageTitle, 'en')}"; service and voucher status is illustrative only.`
-                          : `"${translatePackageTitle(dateSelectionContext.focusOrder.packageTitle, 'en')}" has ${dateSelectionContext.pendingStepsInRangeCount || dateSelectionContext.focusOrder.steps.filter((s) => !s.verified).length} pending services${dateSelectionContext.focusStep ? ` · Next: ${dateSelectionContext.focusStep.time} ${translateStepTitle(dateSelectionContext.focusStep.title, 'en')}` : ''}.`
-                        : dateSelectionContext.focusOrder.isDemoOrder
-                        ? `「${dateSelectionContext.focusOrder.packageTitle}」为本地演示行程，服务与凭证状态仅作示意，未获商家确认。`
+                        ? `${translatePackageTitle(dateSelectionContext.focusOrder.packageTitle, 'en')} has ${dateSelectionContext.pendingStepsInRangeCount || dateSelectionContext.focusOrder.steps.filter((s) => !s.verified).length} pending services${dateSelectionContext.focusStep ? ` · Next: ${dateSelectionContext.focusStep.time} ${translateStepTitle(dateSelectionContext.focusStep.title, 'en')}` : ''}.`
                         : `「${dateSelectionContext.focusOrder.packageTitle}」${
                             dateSelectionContext.pendingStepsInRangeCount > 0
                               ? `在所选日期有 ${dateSelectionContext.pendingStepsInRangeCount} 项待核销服务`
@@ -2527,29 +2545,25 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                           }`
                       : dateSelectionContext.kind === 'pending_payment' &&
                         dateSelectionContext.pendingPaymentOrders[0]
-                      ? isEn
-                        ? `"${translatePackageTitle(dateSelectionContext.pendingPaymentOrders[0].packageTitle, 'en')}" is a demo order awaiting confirmation. Complete the preview flow to see a sample QR pass.`
-                        : `「${dateSelectionContext.pendingPaymentOrders[0].packageTitle}」为待确认演示订单；完成演示流程后可查看核销码样式。`
+                      ? isStaticDemo
+                        ? isEn
+                          ? `"${translatePackageTitle(dateSelectionContext.pendingPaymentOrders[0].packageTitle, 'en')}" is a local demo order; availability and pricing are unverified, and no reservation or payment is created.`
+                          : `「${dateSelectionContext.pendingPaymentOrders[0].packageTitle}」为本机演示订单；房态与价格未经核验，不会锁价或发起支付。`
+                        : isEn
+                          ? `"${translatePackageTitle(dateSelectionContext.pendingPaymentOrders[0].packageTitle, 'en')}" is awaiting payment. Complete checkout to unlock your QR pass.`
+                          : `「${dateSelectionContext.pendingPaymentOrders[0].packageTitle}」已锁价保留中，完成支付即可解锁全包统一核销码。`
                       : dateSelectionContext.kind === 'completed_unreviewed'
                       ? isEn
-                        ? dateSelectionContext.unreviewedCompleted[0].isDemoOrder
-                          ? `Local demo steps for "${translatePackageTitle(dateSelectionContext.unreviewedCompleted[0].packageTitle, 'en')}" are marked complete; no real payment or merchant service occurred.`
-                          : `"${translatePackageTitle(dateSelectionContext.unreviewedCompleted[0].packageTitle, 'en')}" is fully verified — add a quick review or share memories.`
-                        : dateSelectionContext.unreviewedCompleted[0].isDemoOrder
-                        ? `「${dateSelectionContext.unreviewedCompleted[0].packageTitle}」的演示节点已全部标记完成；未发生真实支付或商家履约。`
+                        ? `"${translatePackageTitle(dateSelectionContext.unreviewedCompleted[0].packageTitle, 'en')}" is fully verified — add a quick review or share memories.`
                         : `「${dateSelectionContext.unreviewedCompleted[0].packageTitle}」已全部核销完毕，现在点评本次入住体验可留存旅途纪念。`
                       : dateSelectionContext.kind === 'completed_done'
                       ? isEn
-                        ? dateSelectionContext.completedOrders[0].isDemoOrder
-                          ? `The local demo flow for "${translatePackageTitle(dateSelectionContext.completedOrders[0].packageTitle, 'en')}" has ended; no real payment or service occurred.`
-                          : `All trips on this date are completed. Revisit your travel poster or start planning your next escape.`
-                        : dateSelectionContext.completedOrders[0].isDemoOrder
-                        ? `「${dateSelectionContext.completedOrders[0].packageTitle}」本地演示流程已结束，未发生真实支付或商家服务。`
+                        ? `All trips on this date are completed. Revisit your travel poster or start planning your next escape.`
                         : `所选日期的「${dateSelectionContext.completedOrders[0].packageTitle}」已圆满收官，可以重温订单海报或挑选下一段度假旅程。`
                       : dateSelectionContext.kind === 'refund_only'
                       ? isEn
-                        ? 'This date has after-sales records. Demo records are local previews only and do not represent a real refund; related vouchers may be frozen or void.'
-                        : '该日期关联售后记录；演示订单仅为本地预览，不代表真实退款，相关凭证可能已冻结或作废。'
+                        ? 'The booking on this date is under after-sales review or refunded; its vouchers are frozen/void.'
+                        : '该日期关联订单正处于售后退款中或已退款完结，子券已冻结或失效，可点击下方查看进度。'
                       : dateSelectionContext.kind === 'cancelled_only'
                       ? isEn
                         ? 'The booking on this date has been cancelled. Clear filters or pick a new package.'
@@ -2611,7 +2625,8 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                   )}
 
                 {dateSelectionContext.kind === 'pending_payment' &&
-                  dateSelectionContext.pendingPaymentOrders[0] && (
+                  dateSelectionContext.pendingPaymentOrders[0] &&
+                  !isStaticDemo && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2629,11 +2644,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                       style={{ backgroundColor: 'var(--acc)' }}
                     >
                       <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {dateSelectionContext.pendingPaymentOrders[0].isDemoOrder
-                          ? isEn ? 'Continue Demo' : '继续演示流程'
-                          : isEn ? 'Complete Payment' : '立即去支付解锁'}
-                      </span>
+                      <span>{isEn ? 'Complete Payment' : '立即去支付解锁'}</span>
                     </button>
                   )}
 
@@ -2651,11 +2662,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[var(--card)] border border-[var(--line)] text-[11px] font-bold text-[var(--tx)] cursor-pointer min-h-[34px]"
                     >
                       <Scale className="w-3.5 h-3.5 text-[var(--pri-d)] shrink-0" />
-                      <span>
-                        {dateSelectionContext.refundingOrRefundedOrders[0].isDemoOrder
-                          ? isEn ? 'View Demo Record' : '查看演示售后记录'
-                          : isEn ? 'View After-Sales Status' : '查看售后进度'}
-                      </span>
+                      <span>{isEn ? 'View Refund Status' : '查看售后进度'}</span>
                     </button>
                   )}
 
@@ -2666,13 +2673,12 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                       dateSelectionContext.unreviewedCompleted[0];
                     const settlement = buildOrderSettlementChain(targetOrder);
                     const canInvoice =
-                      !targetOrder.isDemoOrder &&
                       Boolean(onOpenInvoiceModal) &&
                       (settlement.invoiceEligible ||
                         Boolean(targetOrder.invoiceRecord));
                     return (
                       <>
-                        {!targetOrder.isDemoOrder && <button
+                        <button
                           type="button"
                           onClick={() => {
                             triggerHapticFeedback('save', !powerSavingMode);
@@ -2684,7 +2690,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                           <span>
                             {isEn ? 'Review Stay' : '立即评价本次行程'}
                           </span>
-                        </button>}
+                        </button>
                         {canInvoice && (
                           <button
                             type="button"
@@ -2729,7 +2735,6 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                     const targetOrder = dateSelectionContext.completedOrders[0];
                     const settlement = buildOrderSettlementChain(targetOrder);
                     const canInvoice =
-                      !targetOrder.isDemoOrder &&
                       Boolean(onOpenInvoiceModal) &&
                       (settlement.invoiceEligible ||
                         Boolean(targetOrder.invoiceRecord));
@@ -2765,9 +2770,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[var(--pri-d)] text-white text-[11px] font-extrabold cursor-pointer min-h-[34px]"
                         >
                           <Share2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>{isEn
-                            ? targetOrder.isDemoOrder ? 'Demo poster preview' : 'Trip Poster'
-                            : targetOrder.isDemoOrder ? '生成演示海报' : '生成纪念海报'}</span>
+                          <span>{isEn ? 'Trip Poster' : '生成纪念海报'}</span>
                         </button>
                         <button
                           type="button"
@@ -3044,7 +3047,6 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                     order.status === 'cancelled' || order.status === 'refunded';
                   const isPendingPayment = order.status === 'pending_payment';
                   const isRefunding = order.status === 'refunding';
-                  const isDemoOrder = Boolean(order.isDemoOrder);
                   const isCompleted = isOrderCompleted(order);
                   const orderTheme = order.theme;
                   const meta = THEME_LIBRARY[order.theme];
@@ -3218,6 +3220,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                     locale={locale}
                     nowMs={now.getTime()}
                     powerSavingMode={powerSavingMode}
+                    isStaticDemo={isStaticDemo}
                   />
                 )}
 
@@ -3254,9 +3257,13 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                             transition={{ duration: 0.16, ease: APPLE_EASE }}
                             className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[11px] font-bold"
                           >
-                            {order.isDemoOrder
-                              ? isEn ? 'Demo pending' : '待确认演示'
-                              : isEn ? 'Unpaid' : '待支付'}
+                            {isStaticDemo
+                              ? isEn
+                                ? 'Demo Order'
+                                : '演示订单'
+                              : isEn
+                                ? 'Unpaid'
+                                : '待支付'}
                           </motion.span>
                         ) : isNewlyActivated ? (
                           <motion.span
@@ -3270,9 +3277,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-400 text-slate-950 text-[11px] font-bold shadow-xs"
                           >
                             <ShieldCheck className="w-3 h-3 shrink-0" />
-                            <span>{isEn
-                              ? isDemoOrder ? 'Demo pass preview' : 'Pass Issued'
-                              : isDemoOrder ? '演示凭证样式 · 不可核销' : '凭证已签发'}</span>
+                            <span>{isEn ? 'Pass Issued' : '凭证已签发'}</span>
                           </motion.span>
                         ) : order.status === 'refunding' ? (
                           <motion.span
@@ -3281,9 +3286,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                             animate={{ opacity: 1 }}
                             className="px-2 py-0.5 rounded bg-rose-500/85 text-white text-[11px] font-bold"
                           >
-                            {isEn
-                              ? isDemoOrder ? 'Demo after-sales' : 'Refunding'
-                              : isDemoOrder ? '售后演示中' : '售后中'}
+                            {isEn ? 'Refunding' : '售后中'}
                           </motion.span>
                         ) : order.status === 'refunded' ? (
                           <motion.span
@@ -3292,9 +3295,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                             animate={{ opacity: 1 }}
                             className="px-2 py-0.5 rounded bg-black/45 text-[11px] font-bold"
                           >
-                            {isEn
-                              ? isDemoOrder ? 'Demo ended' : 'Refunded'
-                              : isDemoOrder ? '演示流程已结束' : '已退款'}
+                            {isEn ? 'Refunded' : '已退款'}
                           </motion.span>
                         ) : isCancelled ? (
                           <motion.span
@@ -3303,9 +3304,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                             animate={{ opacity: 1 }}
                             className="px-2 py-0.5 rounded bg-black/35 text-[11px] font-bold"
                           >
-                            {isEn
-                              ? isDemoOrder ? 'Demo ended' : 'Expired'
-                              : isDemoOrder ? '演示流程已结束' : '已失效'}
+                            {isEn ? 'Expired' : '已失效'}
                           </motion.span>
                         ) : isCompleted ? (
                           <motion.span
@@ -3314,9 +3313,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                             animate={{ opacity: 1 }}
                             className="px-2 py-0.5 rounded bg-emerald-500/80 text-[11px] font-bold"
                           >
-                            {isDemoOrder
-                              ? isEn ? 'Demo steps marked' : '演示节点已标记'
-                              : isEn ? 'Completed' : '已完成'}
+                            {isEn ? 'Completed' : '已完成'}
                           </motion.span>
                         ) : null}
                       </AnimatePresence>
@@ -3374,8 +3371,8 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                         </span>
                         <span className="tabular-nums">
                           {isEn
-                            ? `${isDemoOrder ? 'Demo progress' : 'Verified'} ${verifiedCount}/${order.steps.length}`
-                            : `${isDemoOrder ? '演示进度' : '已核销'} ${verifiedCount}/${order.steps.length}`}
+                            ? `Verified ${verifiedCount}/${order.steps.length}`
+                            : `已核销 ${verifiedCount}/${order.steps.length}`}
                         </span>
                       </div>
                     </div>
@@ -3403,7 +3400,19 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                   <div className="relative z-10 mt-4">
                     <div className="flex flex-wrap items-center gap-2">
                       <AnimatePresence mode="wait" initial={false}>
-                        {isPendingPayment && onOpenPayModal ? (
+                        {isPendingPayment && isStaticDemo ? (
+                          <motion.span
+                            key="cta-demo-payment-unavailable"
+                            initial={powerSavingMode ? false : { opacity: 0, scale: 0.92 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={powerSavingMode ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                            transition={{ duration: 0.16, ease: APPLE_EASE }}
+                            className="shrink-0 inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white/20 text-white text-xs font-bold min-h-[42px]"
+                          >
+                            <Lock className="w-4 h-4 shrink-0" />
+                            <span>{isEn ? 'Demo only · payment unavailable' : '本机演示 · 不支持支付'}</span>
+                          </motion.span>
+                        ) : isPendingPayment && onOpenPayModal ? (
                           <motion.button
                             key="cta-pay"
                             type="button"
@@ -3416,11 +3425,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                           >
                             <CreditCard className="w-4 h-4 shrink-0" />
                             <span className="whitespace-nowrap">
-                              {isDemoOrder
-                                ? isEn
-                                  ? `Continue demo · ¥${order.totalPrice.toLocaleString()}`
-                                  : `继续演示 · ¥${order.totalPrice.toLocaleString()}`
-                                : isEn
+                              {isEn
                                 ? `Pay ¥${order.totalPrice.toLocaleString()}`
                                 : `立即支付 ¥${order.totalPrice.toLocaleString()}`}
                             </span>
@@ -3436,9 +3441,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                           >
                             <Scale className="w-4 h-4 shrink-0" />
                             <span className="whitespace-nowrap">
-                              {isEn
-                                ? isDemoOrder ? 'Demo Progress' : 'Refund Tracker'
-                                : isDemoOrder ? '演示售后进度' : '退款进度 / 撤回'}
+                              {isEn ? 'Refund Tracker' : '退款进度 / 撤回'}
                             </span>
                           </motion.button>
                         ) : order.status === 'refunded' && onOpenRefundModal ? (
@@ -3452,9 +3455,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                           >
                             <Scale className="w-4 h-4 shrink-0" />
                             <span className="whitespace-nowrap">
-                              {isEn
-                                ? isDemoOrder ? 'Demo Record' : 'Refund Receipt'
-                                : isDemoOrder ? '查看演示记录' : '退款明细'}
+                              {isEn ? 'Refund Receipt' : '退款明细'}
                             </span>
                           </motion.button>
                         ) : isCancelled ? (
@@ -3466,9 +3467,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                           >
                             <Lock className="w-4 h-4 shrink-0" />
                             <span className="whitespace-nowrap">
-                              {isEn
-                                ? isDemoOrder ? 'Demo pass void · closed' : 'Voided · Closed'
-                                : isDemoOrder ? '演示凭证已作废' : '凭证已作废'}
+                              {isEn ? 'Voided · Closed' : '凭证已作废'}
                             </span>
                           </motion.span>
                         ) : (
@@ -3492,9 +3491,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                           >
                             <QrCode className="w-4 h-4 shrink-0" />
                             <span className="whitespace-nowrap">
-                              {isEn
-                                ? isDemoOrder ? 'View demo pass' : 'Unified QR'
-                                : isDemoOrder ? '查看演示码样式' : '出示核销码'}
+                              {isEn ? 'Unified QR' : '出示核销码'}
                             </span>
                           </motion.button>
                         )}
@@ -3550,7 +3547,28 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                 <div className="p-4 space-y-4">
                   {/* PENDING <-> ACTIVE 凭证生成与解锁状态可视化面板 */}
                   <AnimatePresence mode="wait" initial={false}>
-                    {isPendingPayment ? (
+                    {isPendingPayment && isStaticDemo ? (
+                      <motion.div
+                        key={`voucher-demo-${order.id}`}
+                        initial={powerSavingMode ? false : { opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={powerSavingMode ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                        transition={{ duration: 0.2, ease: APPLE_EASE }}
+                        className="rounded-2xl bg-[var(--bg)] border border-[var(--line)] px-4 py-3 flex items-start gap-2.5"
+                      >
+                        <Lock className="w-4 h-4 shrink-0 text-[var(--tx3)] mt-0.5" />
+                        <div className="min-w-0 space-y-1">
+                          <div className="text-xs font-bold text-[var(--tx)]">
+                            {isEn ? 'Local demo record · no real pass issued' : '本机演示记录 · 未生成真实核销凭证'}
+                          </div>
+                          <div className="text-[11px] text-[var(--tx2)] leading-relaxed">
+                            {isEn
+                              ? 'This is not a booking. Price and availability are unverified; no reservation or payment request was made.'
+                              : '订单仅保存在本机；价格与库存未经核验，不会锁房、发起支付或生成真实核销码。'}
+                          </div>
+                        </div>
+                      </motion.div>
+                    ) : isPendingPayment ? (
                       <motion.div
                         key={`voucher-pending-${order.id}`}
                         initial={powerSavingMode ? false : { opacity: 0, y: 4 }}
@@ -3567,30 +3585,24 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                           <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
                             <Lock className="w-4 h-4 shrink-0" />
                             <span>
-                              {order.isDemoOrder
-                                ? isEn ? 'Demo pass preview · no real voucher issued' : '演示凭证预览 · 不会签发真实凭证'
-                                : isEn
+                              {isEn
                                 ? 'Vouchers Locked · Complete Payment to Mint'
                                 : '凭证待签发 · 完成支付后立即解锁'}
                             </span>
                           </div>
                           <div className="text-[11px] text-amber-800/85 dark:text-amber-300/85 tabular-nums truncate">
-                            {order.isDemoOrder
-                              ? isEn ? 'No real inventory is held or merchant voucher issued' : '不占用真实库存，也不会签发商家核销凭证'
-                              : isEn
+                            {isEn
                               ? `Will generate 1 Unified QR + ${order.steps.length} merchant sub-vouchers`
                               : `付款后将生成 1 枚统一通码 + ${order.steps.length} 张商户核销子券`}
                           </div>
                         </div>
-                        {onOpenPayModal && (
+                        {onOpenPayModal && !isStaticDemo && (
                           <button
                             type="button"
                             onClick={() => onOpenPayModal(order)}
                             className="shrink-0 px-3 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-bold cursor-pointer"
                           >
-                            {order.isDemoOrder
-                              ? isEn ? 'View Demo' : '继续演示'
-                              : isEn ? 'Unlock' : '去解锁'}
+                            {isEn ? 'Unlock' : '去解锁'}
                           </button>
                         )}
                       </motion.div>
@@ -3637,22 +3649,20 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                               <div className="min-w-0">
                                 <div className="text-[11.5px] font-extrabold text-emerald-900 dark:text-emerald-200 truncate">
                                   {isEn
-                                    ? isDemoOrder ? 'Demo complete · no real payment or passes' : 'Payment Confirmed · Vouchers Issued'
-                                    : isDemoOrder ? '演示流程已完成 · 未发生支付或签发真实凭证' : '付款已确认 · 核销凭证已签发生效'}
+                                    ? 'Payment Confirmed · Vouchers Issued'
+                                    : '付款已确认 · 核销凭证已签发生效'}
                                 </div>
                                 <div className="text-[10px] text-emerald-800/80 dark:text-emerald-300/80 truncate tabular-nums">
                                   {isEn
-                                    ? isDemoOrder ? 'Sample code only · cannot be used for verification' : `Unified QR minted → ${order.steps.length} merchant sub-vouchers active`
-                                    : isDemoOrder ? '仅供样式预览 · 不可用于实际核销' : `已生成统一通行码 → 同步下发 ${order.steps.length} 项商户子券`}
+                                    ? `Unified QR minted → ${order.steps.length} merchant sub-vouchers active`
+                                    : `已生成统一通行码 → 同步下发 ${order.steps.length} 项商户子券`}
                                 </div>
                               </div>
                             </div>
                             <button
                               type="button"
                               onClick={() => dismissOrderActivationHighlight(order.id)}
-                              aria-label={isEn
-                                ? isDemoOrder ? 'Dismiss demo notice' : 'Dismiss notice'
-                                : isDemoOrder ? '收起演示提示' : '收起签发提示'}
+                              aria-label={isEn ? 'Dismiss notice' : '收起签发提示'}
                               className="w-6 h-6 rounded-full bg-white/75 dark:bg-black/25 flex items-center justify-center text-[var(--tx2)] hover:text-[var(--tx)] cursor-pointer shrink-0"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -3676,9 +3686,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                               </span>
                               <div className="min-w-0">
                                 <div className="text-[11px] font-semibold text-[var(--tx3)]">
-                                  {isEn
-                                    ? isDemoOrder ? 'Demo unified pass preview' : 'Unified QR Pass'
-                                    : isDemoOrder ? '演示统一码样式' : '全包统一核销码'}
+                                  {isEn ? 'Unified QR Pass' : '全包统一核销码'}
                                 </div>
                                 <div className="text-xs font-bold font-mono text-[var(--tx)] tracking-wide truncate tabular-nums">
                                   {order.qrPassCode}
@@ -3690,9 +3698,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                               onClick={() => onOpenQrModal(order)}
                               className="px-3 py-1.5 rounded-full bg-[var(--pri-d)] text-white text-[11px] font-bold cursor-pointer shrink-0"
                             >
-                              {isEn
-                                ? isDemoOrder ? 'View demo' : 'Show QR'
-                                : isDemoOrder ? '查看演示码' : '出示核销'}
+                              {isEn ? 'Show QR' : '出示核销'}
                             </button>
                           </motion.div>
 
@@ -3720,7 +3726,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                               >
                                 <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
                                 <span className="font-mono text-[var(--pri-d)] dark:text-[var(--pri)]">
-                                  {isDemoOrder ? `演示码 ${st.code}` : st.code}
+                                  {st.code}
                                 </span>
                                 <span className="text-[var(--tx3)] truncate max-w-[92px]">
                                   {translateMerchant(st.merchant, locale)}
@@ -3732,7 +3738,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                       </motion.div>
                     ) : null}
                   </AnimatePresence>
-                  {/* Gemini 提炼的行程快照核心标签 */}
+                  {/* 智能提炼的行程快照核心标签 */}
                   {snapshotTagsByOrder[order.id] &&
                     snapshotTagsByOrder[order.id].length > 0 && (
                       <div className="rounded-2xl bg-[var(--pri-xl)] p-3 flex flex-wrap items-center gap-2">
@@ -3883,7 +3889,9 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                       setConfirmCancelId(null);
                     }}
                     onOpenPayModal={
-                      onOpenPayModal ? () => onOpenPayModal(order) : undefined
+                      onOpenPayModal && !isStaticDemo
+                        ? () => onOpenPayModal(order)
+                        : undefined
                     }
                     onOpenRefundModal={
                       onOpenRefundModal
@@ -3903,6 +3911,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
                         ? (alert) => setWeatherAdviceTarget({ order, alert })
                         : undefined
                     }
+                    onOpenQrModal={() => onOpenQrModal(order)}
                     onNotify={onNotify}
                   />
                 </div>
@@ -4004,10 +4013,25 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
         onRescheduleStep={onRescheduleStep}
         reviewTarget={reviewTarget}
         draftRating={draftRating}
+        draftDimensions={draftDimensions}
         draftComment={draftComment}
         draftTags={draftTags}
         reviewError={reviewError}
-        onChangeDraftRating={setDraftRating}
+        onChangeDraftRating={(next) => {
+          setDraftRating(next);
+          if (!dimensionsCustomized) {
+            setDraftDimensions({
+              service: next,
+              environment: next,
+              transport: next,
+              facilities: next,
+            });
+          }
+        }}
+        onChangeDraftDimensions={(dims) => {
+          setDimensionsCustomized(true);
+          setDraftDimensions(dims);
+        }}
         onChangeDraftComment={setDraftComment}
         onToggleDraftTag={toggleDraftTag}
         onSetReviewError={setReviewError}
@@ -4039,7 +4063,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
           void handleFetchSnapshotTags(targetOrder)
         }
         onArchiveCompletedOrder={onArchiveCompletedOrder}
-        onOpenPayModal={onOpenPayModal}
+        onOpenPayModal={isStaticDemo ? undefined : onOpenPayModal}
         onOpenQrModal={onOpenQrModal}
         onOpenRefundModal={onOpenRefundModal}
         onDeleteOrder={onDeleteOrder}
@@ -4083,7 +4107,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
         )}
       </AnimatePresence>
 
-      {/* 实时严重天气预警 Gemini 行程调整建议弹窗 */}
+      {/* 实时严重天气预警智能行程调整建议弹窗 */}
       <AnimatePresence>
         {weatherAdviceTarget && (
           <Suspense fallback={null}>
@@ -4117,8 +4141,9 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
       <AnimatePresence>
         {posterOrderTarget && (
           <Suspense fallback={null}>
-            <LazyOrderPosterModal
+            <LazyPosterShareModal
               key={posterOrderTarget.id}
+              mode="order"
               order={posterOrderTarget}
               appliedTheme={posterOrderTarget.theme}
               onNotify={onNotify}

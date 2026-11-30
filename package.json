@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^3.3.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/d3": "^7.4.3",
@@ -19,15 +20,19 @@
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-react": "^6.1.1",
     "d3": "^7.9.2",
+    "d3-transition": "^3.0.2",
     "d3-shape": "^3.2.1",
     "dotenv": "^17.2.3",
+    "eslint": "^10.16.0",
     "express": "^4.21.2",
+    "firebase": "^13.4.0",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "qrcode": "^1.5.4",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "react-is": "^19.0.0",
     "recharts": "^3.10.1",
     "vite": "^8.3.0"
   },

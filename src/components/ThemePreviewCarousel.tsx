@@ -60,6 +60,8 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
   const [previewTheme, setPreviewTheme] = useState<ThemeKey>(initialPreset);
   const [slideIndex, setSlideIndex] = useState(0);
   const [slideDir, setSlideDir] = useState(1);
+  const [themeTransitionCount, setThemeTransitionCount] = useState(0);
+  const prevSlideIndexRef = useRef(0);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
   const [computedVars, setComputedVars] = useState<{
     pri: string;
@@ -91,6 +93,17 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
     PRESET_OPTIONS[0];
   const isAlreadyApplied = appliedTheme === previewTheme;
 
+  const isSlideNav = prevSlideIndexRef.current !== slideIndex;
+  useEffect(() => {
+    prevSlideIndexRef.current = slideIndex;
+  }, [slideIndex]);
+
+  const handleSelectPreviewTheme = (nextKey: ThemeKey) => {
+    if (nextKey === previewTheme) return;
+    setPreviewTheme(nextKey);
+    setThemeTransitionCount((c) => c + 1);
+  };
+
   const goToSlide = (nextIdx: number) => {
     const total = SLIDE_LABELS.length;
     const normalized = ((nextIdx % total) + total) % total;
@@ -101,32 +114,39 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
   return (
     <section
       aria-label="主题预览轮播图"
-      className="rounded-2xl bg-[var(--bg)] border border-[var(--line)] p-3 space-y-2.5"
+      className="rounded-2xl bg-[var(--bg)] border border-[var(--line)] p-3 space-y-2.5 transition-colors duration-350"
     >
       {/* 标题栏 */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <Palette className="w-4 h-4 text-[var(--pri)] shrink-0" />
+          <Palette className="w-4 h-4 text-[var(--pri)] shrink-0 transition-colors duration-350" />
           <div className="min-w-0">
             <div className="text-xs font-extrabold text-[var(--tx)] truncate">
               主题预设实时预览
             </div>
             <p className="text-[10px] text-[var(--tx3)] truncate">
-              点击预设即时更新下方预览图 CSS 变量，满意后再应用
+              点击预设即时交叉淡入预览 CSS 变量，满意后再全局应用
             </p>
           </div>
         </div>
 
-        {appliedTheme !== 'neutral' && (
-          <button
-            type="button"
-            onClick={() => onApplyTheme('neutral')}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--card)] border border-[var(--line)] text-[10px] font-bold text-[var(--tx2)] hover:text-[var(--tx)] cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>恢复中性</span>
-          </button>
-        )}
+        <AnimatePresence>
+          {appliedTheme !== 'neutral' && (
+            <motion.button
+              key="reset-neutral-theme-btn"
+              type="button"
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.92 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              onClick={() => onApplyTheme('neutral')}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--card)] border border-[var(--line)] text-[10px] font-bold text-[var(--tx2)] hover:text-[var(--tx)] cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>恢复中性</span>
+            </motion.button>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* 横向主题预设切换条（Ocean, Forest, Heritage ...） */}
@@ -144,16 +164,19 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
               type="button"
               role="tab"
               aria-selected={selected}
-              onClick={() => setPreviewTheme(preset.key)}
-              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+              onClick={() => handleSelectPreviewTheme(preset.key)}
+              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all duration-300 shrink-0 ${
                 selected
                   ? 'bg-[var(--card)] border-[var(--tx)]/45 text-[var(--tx)] shadow-2xs'
                   : 'bg-[var(--card)]/65 border-[var(--line)] text-[var(--tx2)] hover:border-[var(--tx3)]'
               }`}
             >
               <span
-                className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/15"
-                style={{ backgroundColor: preset.swatch }}
+                className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/15 transition-transform duration-300"
+                style={{
+                  backgroundColor: preset.swatch,
+                  transform: selected ? 'scale(1.15)' : 'scale(1)',
+                }}
               />
               <span>
                 {preset.enName} · {preset.zhName}
@@ -166,15 +189,15 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
         })}
       </div>
 
-      {/* 预览轮播图画布：绑定 data-theme={previewTheme} 实现实时 CSS 变量级联 */}
+      {/* 预览轮播图画布：绑定 data-theme={previewTheme} 实现实时 CSS 变量级联与平滑交叉淡入淡出 */}
       <div
         ref={previewContainerRef}
         data-theme={previewTheme}
-        className="rounded-2xl bg-[var(--card)] border border-[var(--line)] overflow-hidden shadow-xs"
+        className="relative rounded-2xl bg-[var(--card)] border border-[var(--line)] overflow-hidden shadow-xs transition-colors duration-350"
       >
         {/* 轮播顶部状态条 */}
         <div
-          className="px-3 py-1.5 flex items-center justify-between gap-2 border-b transition-colors duration-200"
+          className="px-3 py-1.5 flex items-center justify-between gap-2 border-b transition-colors duration-350"
           style={{
             backgroundColor: 'var(--pri-xl)',
             borderColor: 'var(--pri-l)',
@@ -182,11 +205,11 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <span
-              className="w-2 h-2 rounded-full shrink-0 transition-colors duration-200"
+              className="w-2 h-2 rounded-full shrink-0 transition-colors duration-350"
               style={{ backgroundColor: 'var(--pri)' }}
             />
             <span
-              className="text-[10.5px] font-extrabold truncate transition-colors duration-200"
+              className="text-[10.5px] font-extrabold truncate transition-colors duration-350"
               style={{ color: 'var(--pri-d)' }}
             >
               {activePreset.enName}（{activePreset.zhName}）
@@ -197,23 +220,51 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
           </span>
         </div>
 
-        {/* 轮播主视图区 */}
+        {/* 轮播主视图区：主题切换时启用交叉淡入淡出（Cross-fade），分页切换时启用水平滑动 */}
         <div className="relative h-[138px] overflow-hidden">
-          <AnimatePresence mode="wait" initial={false} custom={slideDir}>
+          <AnimatePresence>
+            {themeTransitionCount > 0 && (
+              <motion.div
+                key={`preview-crossfade-wash-${themeTransitionCount}`}
+                aria-hidden="true"
+                initial={{ opacity: 0.24 }}
+                animate={{ opacity: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none absolute inset-0 z-20"
+                style={{
+                  background: `radial-gradient(circle at 50% 35%, ${activePreset.swatch}42 0%, transparent 78%)`,
+                }}
+              />
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence mode="sync" initial={false} custom={slideDir}>
             {slideIndex === 0 && (
               <motion.div
                 key={`slide-0-${previewTheme}`}
                 custom={slideDir}
-                initial={{ opacity: 0, x: slideDir >= 0 ? 18 : -18 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: slideDir >= 0 ? -14 : 14 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="h-full p-2.5 flex flex-col justify-between gap-2"
+                initial={
+                  isSlideNav
+                    ? { opacity: 0, x: slideDir >= 0 ? 18 : -18 }
+                    : { opacity: 0.18, scale: 0.992 }
+                }
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={
+                  isSlideNav
+                    ? { opacity: 0, x: slideDir >= 0 ? -14 : 14 }
+                    : { opacity: 0, scale: 1.006 }
+                }
+                transition={{
+                  duration: isSlideNav ? 0.22 : 0.34,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="absolute inset-0 p-2.5 flex flex-col justify-between gap-2"
               >
                 <div className="theme-g1 rounded-xl p-2.5 text-white flex items-start justify-between gap-2 shadow-2xs">
                   <div className="min-w-0">
                     <span
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold text-white"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold text-white transition-colors duration-350"
                       style={{ backgroundColor: 'var(--acc)' }}
                     >
                       <Sparkles className="w-2.5 h-2.5" />
@@ -230,7 +281,7 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
 
                 <div className="flex items-center justify-between gap-2">
                   <span
-                    className="px-2 py-1 rounded-lg text-[10px] font-bold truncate transition-colors duration-200"
+                    className="px-2 py-1 rounded-lg text-[10px] font-bold truncate transition-colors duration-350"
                     style={{
                       backgroundColor: 'var(--pri-xl)',
                       color: 'var(--pri-d)',
@@ -239,7 +290,7 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
                     主色按钮与强调标签联动
                   </span>
                   <span
-                    className="px-3 py-1 rounded-full text-[10.5px] font-extrabold text-white shrink-0 transition-colors duration-200"
+                    className="px-3 py-1 rounded-full text-[10.5px] font-extrabold text-white shrink-0 transition-colors duration-350"
                     style={{ backgroundColor: 'var(--pri-d)' }}
                   >
                     立即体验
@@ -252,14 +303,25 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
               <motion.div
                 key={`slide-1-${previewTheme}`}
                 custom={slideDir}
-                initial={{ opacity: 0, x: slideDir >= 0 ? 18 : -18 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: slideDir >= 0 ? -14 : 14 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="h-full p-2.5 flex flex-col justify-between gap-2"
+                initial={
+                  isSlideNav
+                    ? { opacity: 0, x: slideDir >= 0 ? 18 : -18 }
+                    : { opacity: 0.18, scale: 0.992 }
+                }
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={
+                  isSlideNav
+                    ? { opacity: 0, x: slideDir >= 0 ? -14 : 14 }
+                    : { opacity: 0, scale: 1.006 }
+                }
+                transition={{
+                  duration: isSlideNav ? 0.22 : 0.34,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="absolute inset-0 p-2.5 flex flex-col justify-between gap-2"
               >
                 <div
-                  className="rounded-xl p-2.5 border space-y-1.5 transition-colors duration-200"
+                  className="rounded-xl p-2.5 border space-y-1.5 transition-colors duration-350"
                   style={{
                     backgroundColor: 'var(--pri-xl)',
                     borderColor: 'var(--pri-l)',
@@ -267,13 +329,13 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className="text-[10.5px] font-extrabold tabular-nums"
+                      className="text-[10.5px] font-extrabold tabular-nums transition-colors duration-350"
                       style={{ color: 'var(--pri-d)' }}
                     >
                       第1天 · 14:30
                     </span>
                     <span
-                      className="px-1.5 py-0.5 rounded-md text-[9.5px] font-bold text-white"
+                      className="px-1.5 py-0.5 rounded-md text-[9.5px] font-bold text-white transition-colors duration-350"
                       style={{ backgroundColor: 'var(--acc)' }}
                     >
                       一码核销
@@ -284,7 +346,7 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
                   </div>
                   <div className="flex items-center gap-1 text-[10px] text-[var(--tx2)] truncate">
                     <MapPin
-                      className="w-3 h-3 shrink-0"
+                      className="w-3 h-3 shrink-0 transition-colors duration-350"
                       style={{ color: 'var(--pri)' }}
                     />
                     <span>专属礼宾接驳已就绪</span>
@@ -296,7 +358,7 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
                     节点高亮与核销色随主题实时变化
                   </span>
                   <span
-                    className="px-2 py-0.5 rounded-md font-extrabold shrink-0"
+                    className="px-2 py-0.5 rounded-md font-extrabold shrink-0 transition-colors duration-350"
                     style={{
                       backgroundColor: 'var(--acc-l)',
                       color: 'var(--acc-d)',
@@ -312,16 +374,27 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
               <motion.div
                 key={`slide-2-${previewTheme}`}
                 custom={slideDir}
-                initial={{ opacity: 0, x: slideDir >= 0 ? 18 : -18 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: slideDir >= 0 ? -14 : 14 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="h-full p-2.5 flex flex-col justify-between gap-2"
+                initial={
+                  isSlideNav
+                    ? { opacity: 0, x: slideDir >= 0 ? 18 : -18 }
+                    : { opacity: 0.18, scale: 0.992 }
+                }
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={
+                  isSlideNav
+                    ? { opacity: 0, x: slideDir >= 0 ? -14 : 14 }
+                    : { opacity: 0, scale: 1.006 }
+                }
+                transition={{
+                  duration: isSlideNav ? 0.22 : 0.34,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="absolute inset-0 p-2.5 flex flex-col justify-between gap-2"
               >
                 <div className="grid grid-cols-4 gap-1.5">
                   <div className="rounded-xl border border-[var(--line)] p-1.5 text-center space-y-1">
                     <div
-                      className="h-7 rounded-lg"
+                      className="h-7 rounded-lg transition-colors duration-350"
                       style={{ backgroundColor: 'var(--pri)' }}
                     />
                     <div className="text-[9.5px] font-bold text-[var(--tx)]">
@@ -330,7 +403,7 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
                   </div>
                   <div className="rounded-xl border border-[var(--line)] p-1.5 text-center space-y-1">
                     <div
-                      className="h-7 rounded-lg"
+                      className="h-7 rounded-lg transition-colors duration-350"
                       style={{ backgroundColor: 'var(--pri-d)' }}
                     />
                     <div className="text-[9.5px] font-bold text-[var(--tx)]">
@@ -339,7 +412,7 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
                   </div>
                   <div className="rounded-xl border border-[var(--line)] p-1.5 text-center space-y-1">
                     <div
-                      className="h-7 rounded-lg"
+                      className="h-7 rounded-lg transition-colors duration-350"
                       style={{ backgroundColor: 'var(--acc)' }}
                     />
                     <div className="text-[9.5px] font-bold text-[var(--tx)]">
@@ -348,7 +421,7 @@ export const ThemePreviewCarousel: React.FC<ThemePreviewCarouselProps> = ({
                   </div>
                   <div className="rounded-xl border border-[var(--line)] p-1.5 text-center space-y-1">
                     <div
-                      className="h-7 rounded-lg"
+                      className="h-7 rounded-lg transition-colors duration-350"
                       style={{ backgroundColor: 'var(--pri-l)' }}
                     />
                     <div className="text-[9.5px] font-bold text-[var(--tx)]">

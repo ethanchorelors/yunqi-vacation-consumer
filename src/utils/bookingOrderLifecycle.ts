@@ -171,9 +171,6 @@ function resolveDeadlineForState(
   nowMs: number
 ): { deadlineAt?: number; deadlineKind: OrderLifecycleDeadlineKind } {
   if (state === 'pending_payment') {
-    if (order.isDemoOrder && order.paymentStatusUnknown) {
-      return { deadlineAt: undefined, deadlineKind: 'unknown_payment' };
-    }
     const exp =
       typeof order.paymentExpiresAt === 'number'
         ? order.paymentExpiresAt
@@ -229,7 +226,7 @@ function buildSynthesizedTransitions(
       from: null,
       to: 'pending_payment',
       at: new Date(safeCreatedMs).toISOString(),
-      reason: '创建演示待支付订单；房态待商家确认，未锁定真实库存',
+      reason: '下单创建并锁定房态与价格快照',
       actor: '交易引擎',
     },
   ];
@@ -412,7 +409,7 @@ export class BookingOrderLifecycle {
           reason:
             options?.reason ??
             (initialState === 'pending_payment'
-              ? '创建待支付演示订单；房态与最终报价待商家确认'
+              ? '创建待支付订单并锁定房态与报价 15 分钟'
               : '创建度假订单'),
           actor: options?.actor ?? '交易引擎',
         },
@@ -572,7 +569,6 @@ export class BookingOrderLifecycle {
   ): boolean {
     const order = BookingOrderLifecycle.normalize(rawOrder, nowMs);
     if (order.status !== 'pending_payment') return false;
-    if (order.isDemoOrder && order.paymentStatusUnknown) return false;
     const deadlineAt = order.paymentExpiresAt ?? order.lifecycle?.deadlineAt;
     return typeof deadlineAt === 'number' && nowMs >= deadlineAt;
   }
@@ -593,10 +589,7 @@ export class BookingOrderLifecycle {
     const enteredMs = Date.parse(lc.enteredAt);
     const safeEnteredMs = Number.isFinite(enteredMs) ? enteredMs : nowMs;
     const resolved = resolveDeadlineForState(order, current, safeEnteredMs, nowMs);
-    const deadlineAt =
-      resolved.deadlineKind === 'unknown_payment'
-        ? undefined
-        : resolved.deadlineAt ?? lc.deadlineAt;
+    const deadlineAt = resolved.deadlineAt ?? lc.deadlineAt;
     const deadlineKind = resolved.deadlineKind;
 
     let totalWindowMs = PAYMENT_LOCK_WINDOW_MS;
@@ -611,10 +604,7 @@ export class BookingOrderLifecycle {
       totalWindowMs = REFUND_SLA_WINDOW_MS;
     }
 
-    const hasDeadline =
-      typeof deadlineAt === 'number' &&
-      deadlineKind !== 'closed' &&
-      deadlineKind !== 'unknown_payment';
+    const hasDeadline = typeof deadlineAt === 'number' && deadlineKind !== 'closed';
     const rawRemainingMs = hasDeadline && deadlineAt ? deadlineAt - nowMs : 0;
     const remainingMs = Math.max(0, rawRemainingMs);
     const isExpired = hasDeadline && rawRemainingMs <= 0;
@@ -640,9 +630,6 @@ export class BookingOrderLifecycle {
     if (deadlineKind === 'payment_lock') {
       labelZh = '剩余支付锁单时限';
       labelEn = 'Payment hold left';
-    } else if (deadlineKind === 'unknown_payment') {
-      labelZh = '本地演练状态';
-      labelEn = 'Local demo status';
     } else if (deadlineKind === 'fulfillment_window') {
       const checkoutEndMs = computeTripCheckoutEndMs(order, safeEnteredMs);
       if (nowMs < checkoutEndMs) {
@@ -663,27 +650,21 @@ export class BookingOrderLifecycle {
       labelEn = 'Lifecycle status';
     }
 
-    const remainingTextZh =
-      deadlineKind === 'unknown_payment'
-        ? '演练结果未知 · 已暂停自动过期'
-        : hasDeadline
-        ? isExpired
-          ? deadlineKind === 'payment_lock'
-            ? '支付锁单已超时'
-            : deadlineKind === 'fulfillment_window'
-            ? '标准履约期已届满'
-            : '保留时限已届满'
-          : formatRemainingDuration(remainingMs, 'zh', deadlineKind)
-        : '已闭环 · 无待办时限';
+    const remainingTextZh = hasDeadline
+      ? isExpired
+        ? deadlineKind === 'payment_lock'
+          ? '支付锁单已超时'
+          : deadlineKind === 'fulfillment_window'
+          ? '标准履约期已届满'
+          : '保留时限已届满'
+        : formatRemainingDuration(remainingMs, 'zh', deadlineKind)
+      : '已闭环 · 无待办时限';
 
-    const remainingTextEn =
-      deadlineKind === 'unknown_payment'
-        ? 'Demo result unknown · auto-expiry paused'
-        : hasDeadline
-        ? isExpired
-          ? 'Window elapsed'
-          : formatRemainingDuration(remainingMs, 'en', deadlineKind)
-        : 'Closed · No active deadline';
+    const remainingTextEn = hasDeadline
+      ? isExpired
+        ? 'Window elapsed'
+        : formatRemainingDuration(remainingMs, 'en', deadlineKind)
+      : 'Closed · No active deadline';
 
     const isAfterSalesBranch =
       current === 'refunding' || current === 'refunded';
@@ -754,17 +735,10 @@ export class BookingOrderLifecycle {
     let stageDescZh = '';
     let stageDescEn = '';
     if (current === 'pending_payment') {
-      if (order.isDemoOrder && order.paymentStatusUnknown) {
-        stageDescZh =
-          '本地支付演练结果未知；已暂停重复确认与自动过期。原型未发送支付请求，也未接入真实支付查询，请勿将演练状态当作真实交易结果。';
-        stageDescEn =
-          'Local demo result is unknown; repeat confirmation and auto-expiry are paused. No payment request was sent, and no live payment lookup is connected.';
-      } else {
-        stageDescZh =
-          '演示订单待确认；房态与最终报价待商家确认，完成演示流程后仅展示核销码样式。';
-        stageDescEn =
-          'Demo order awaiting confirmation. Availability and final price are pending merchant confirmation; the preview flow only displays a sample voucher.';
-      }
+      stageDescZh =
+        '已锁定房态与报价，请在时限内完成支付以签发统一核销码。';
+      stageDescEn =
+        'Rate & room locked. Complete payment before deadline to mint vouchers.';
     } else if (current === 'active') {
       stageDescZh = `凭证已生效，当前已核销 ${verifiedCount}/${totalSteps} 项服务，可在履约窗口内出示通码或改期。`;
       stageDescEn = `Vouchers active (${verifiedCount}/${totalSteps} verified). Show QR or reschedule within window.`;

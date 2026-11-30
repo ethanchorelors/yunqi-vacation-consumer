@@ -260,8 +260,8 @@ export const WeatherAdjustmentModal: React.FC<WeatherAdjustmentModalProps> = ({
       setLoading(false);
       setErrorMsg(
         isEn
-          ? 'You are currently offline. Connect to the internet to fetch Gemini weather adjustment advice.'
-          : '当前处于离线状态，无法调用 Gemini 实时生成气象调度建议，请联网后重试'
+          ? 'You are currently offline. Connect to the internet to fetch smart weather adjustment advice.'
+          : '当前处于离线状态，无法实时生成气象调度建议，请联网后重试'
       );
       return;
     }
@@ -313,7 +313,7 @@ export const WeatherAdjustmentModal: React.FC<WeatherAdjustmentModalProps> = ({
           throw new Error(json.error || `请求失败（${res.status}）`);
         }
         if (!json.headline || !Array.isArray(json.stepAdjustments)) {
-          throw new Error('Gemini 返回的气象建议格式不完整，请重试。');
+          throw new Error('返回的气象建议格式不完整，请重试。');
         }
         const normalized: WeatherAdjustmentPlan = {
           headline: json.headline,
@@ -334,7 +334,7 @@ export const WeatherAdjustmentModal: React.FC<WeatherAdjustmentModalProps> = ({
         setErrorMsg(
           err instanceof Error
             ? err.message
-            : '获取 Gemini 气象行程调整建议失败，请稍后重试'
+            : '获取气象行程调整建议失败，请稍后重试'
         );
       });
 
@@ -435,7 +435,7 @@ export const WeatherAdjustmentModal: React.FC<WeatherAdjustmentModalProps> = ({
               <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-700 dark:text-amber-300">
                 {renderAlertHeaderIcon(alert.kind)}
                 <span>
-                  {isEn ? 'Live Weather Alert · Gemini AI' : '实时气象通知 · Gemini 调度建议'}
+                  {isEn ? 'Live Weather Alert · Smart AI' : '实时气象通知 · 智能调度建议'}
                 </span>
               </div>
               <h2 className="text-base font-extrabold text-[var(--tx)] mt-0.5 leading-snug">
@@ -591,8 +591,8 @@ export const WeatherAdjustmentModal: React.FC<WeatherAdjustmentModalProps> = ({
               <div className="space-y-1">
                 <div className="text-xs font-extrabold text-[var(--tx)]">
                   {isEn
-                    ? 'Gemini is analyzing weather impact on your steps...'
-                    : 'Gemini 正在结合实时气象与节点排期制定调度预案...'}
+                    ? 'Analyzing weather impact on your steps...'
+                    : '正在结合实时气象与节点排期制定调度预案...'}
                 </div>
                 <div className="text-[11px] text-[var(--tx2)]">
                   {isEn
@@ -613,7 +613,7 @@ export const WeatherAdjustmentModal: React.FC<WeatherAdjustmentModalProps> = ({
                 )}
                 <div className="min-w-0 space-y-1">
                   <div className="text-xs font-extrabold text-rose-900 dark:text-rose-100">
-                    {isEn ? 'Unable to generate Gemini plan' : '暂未获取 Gemini 气象调整建议'}
+                    {isEn ? 'Unable to generate adjustment plan' : '暂未获取气象调整建议'}
                   </div>
                   <p className="text-[11px] text-rose-800 dark:text-rose-200 leading-relaxed">
                     {errorMsg}
@@ -625,7 +625,7 @@ export const WeatherAdjustmentModal: React.FC<WeatherAdjustmentModalProps> = ({
                 onClick={() => setRequestNonce((n) => n + 1)}
                 className="w-full py-2.5 rounded-xl bg-rose-600 text-white text-xs font-extrabold cursor-pointer min-h-[40px]"
               >
-                {isEn ? 'Retry Gemini Analysis' : '重新连接 Gemini 生成建议'}
+                {isEn ? 'Retry Analysis' : '重新生成气象建议'}
               </button>
             </div>
           )}

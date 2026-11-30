@@ -28,6 +28,20 @@ export const APPLE_SPRING_GENTLE: Transition = {
   mass: 0.9,
 };
 
+export const APPLE_SPRING_BOUNCY: Transition = {
+  type: 'spring',
+  stiffness: 430,
+  damping: 17,
+  mass: 0.82,
+};
+
+export const BUTLER_SQUASH_RECOVER_SPRING: Transition = {
+  type: 'spring',
+  stiffness: 520,
+  damping: 16,
+  mass: 0.68,
+};
+
 export const APPLE_DURATION = {
   backdrop: 0.16,
   sheetExit: 0.18,

@@ -32,6 +32,62 @@ export interface ButlerAiRecommendationItem {
   reason: string;
 }
 
+export type UserVoiceTone =
+  | 'calm'
+  | 'happy'
+  | 'excited'
+  | 'urgent'
+  | 'anxious'
+  | 'tired'
+  | 'confused'
+  | 'playful'
+  | 'dissatisfied';
+
+export interface ButlerVoiceToneAnalysis {
+  tone: UserVoiceTone;
+  toneLabel: string;
+  confidence: number;
+  valence: 'positive' | 'neutral' | 'urgent' | 'distressed';
+  speechTraits: string[];
+  toneSummary: string;
+}
+
+export type ButlerVoiceCommandType =
+  | 'dispatch_service'
+  | 'verify_step'
+  | 'open_qr'
+  | 'open_invoice'
+  | 'view_order'
+  | 'view_package'
+  | 'switch_tab'
+  | 'open_ar_vision'
+  | 'reply_ticket'
+  | 'filter_capability'
+  | 'chat_only';
+
+export interface ButlerVoiceControlCommand {
+  commandType: ButlerVoiceCommandType;
+  controlSummary: string;
+  targetTab?: 'ai' | 'dispatch' | 'tickets';
+  capabilityFilter?: ButlerAiCapability | 'all';
+  orderId?: string;
+  stepId?: string;
+  stepTitle?: string;
+  packageId?: string;
+  serviceCategory?:
+    | 'shuttle'
+    | 'luggage'
+    | 'dining'
+    | 'photo'
+    | 'special'
+    | 'consult';
+  serviceTitle?: string;
+  serviceNote?: string;
+  scheduledTime?: string;
+  ticketReplyText?: string;
+  autoExecuted?: boolean;
+}
+
 export interface ButlerAiChatMessage {
   id: string;
   sender: 'user' | 'butler';
@@ -45,4 +101,8 @@ export interface ButlerAiChatMessage {
   recommendations?: ButlerAiRecommendationItem[];
   suggestedQuestions?: string[];
   actionExecuted?: boolean;
+  isVoiceInput?: boolean;
+  voiceDurationMs?: number;
+  voiceTone?: ButlerVoiceToneAnalysis;
+  voiceCommand?: ButlerVoiceControlCommand;
 }

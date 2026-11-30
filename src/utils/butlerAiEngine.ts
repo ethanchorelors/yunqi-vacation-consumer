@@ -10,10 +10,13 @@ import {
   ButlerAiCapability,
   ButlerAiChatMessage,
   ButlerAiRecommendationItem,
+  ButlerVoiceControlCommand,
+  ButlerVoiceToneAnalysis,
 } from '../types/butlerAi';
 import type { VacationPersonaResult } from '../components/VacationPersonalityModule';
 import type { BrowsingHistoryEntry } from './browsingHistory';
 import { scoreButlerRecommendations } from '../data/butlerData';
+import { resolvePersonaEmotionProfile } from '../data/butlerReactionConfig';
 
 interface ButlerAiContextInput {
   activeOrder: BookingOrder | null;
@@ -334,13 +337,33 @@ export function generateLocalButlerAiResponse(
     const weather = context.weather;
     const cond = weather?.condition || '多云转晴';
     const tempText = weather ? `${weather.tempMin ?? 14}°C ~ ${weather.tempMax ?? 22}°C` : '15°C ~ 23°C';
+    const persona = context.vacationPersona;
+    const personaProfile = resolvePersonaEmotionProfile(persona);
+    const personaAdviceBullet =
+      personaProfile.archetype === 'explorer'
+        ? '• 探索动线：建议清晨或日落前 1 小时错峰探访小众观景点与山海步道，防风外套与防滑徒步鞋更利于解锁秘境机位。'
+        : personaProfile.archetype === 'relaxation'
+        ? '• 松弛节奏：不必赶早打卡，推荐午后阳光温和时在私汤茶叙小憩，避开正午人流，保持零赶路的舒缓假期频率。'
+        : personaProfile.archetype === 'aesthetic'
+        ? '• 光影审美：08:00 前与 16:30 后光线最柔和立体，适合旅拍与人文慢逛；各宿集亦备有手冲茶歇与避雨画廊空间。'
+        : '• 动线优化：热门打卡节点建议比预约时间提前 10–15 分钟抵达避开客流高峰；雨天各宿集均备有雨具与室内茶叙替代方案。';
 
     return {
-      reply: `【${dest}管家出行建议】\n• 当地气象：${cond}，气温约 ${tempText}，早晚山风/海风明显，建议采用三层叠穿法（透气内搭+轻薄防风防雨外套）。\n• 动线优化：热门打卡节点建议比预约时间提前 10–15 分钟抵达避开客流高峰；雨天各宿集均备有雨具与室内茶叙替代方案。\n• 同伴关怀：同行老人与儿童可随时联系我调配园区低速电瓶接驳车。`,
+      reply: `【${dest}管家出行建议】\n• 当地气象：${cond}，气温约 ${tempText}，早晚山风/海风明显，建议采用三层叠穿法（透气内搭+轻薄防风防雨外套）。\n${personaAdviceBullet}\n• 同伴关怀：同行老人与儿童可随时联系我调配园区低速电瓶接驳车。`,
       capability: 'advice',
       capabilityLabel: '管家建议',
-      emotion: 'attentive',
-      emotionLabel: '贴心叮嘱',
+      emotion:
+        personaProfile.archetype === 'explorer'
+          ? 'enthusiastic'
+          : personaProfile.archetype === 'relaxation'
+          ? 'warm'
+          : 'attentive',
+      emotionLabel:
+        personaProfile.archetype === 'explorer'
+          ? '探索护航'
+          : personaProfile.archetype === 'relaxation'
+          ? '柔声叮嘱'
+          : '贴心叮嘱',
       actionCard: activeOrder
         ? {
             type: 'view_order',
@@ -350,12 +373,15 @@ export function generateLocalButlerAiResponse(
             orderId: activeOrder.id,
           }
         : undefined,
-      suggestedQuestions: ['雨天室内替代活动', '查我的行程核销码', '行李寄存与接驳指南'],
+      suggestedQuestions: persona
+        ? personaProfile.welcomeQuickPrompts.slice(0, 3)
+        : ['雨天室内替代活动', '查我的行程核销码', '行李寄存与接驳指南'],
     };
   }
 
   // 4. 推荐类意图 (Recommend - 默认或推荐)
   const persona = context.vacationPersona;
+  const personaProfile = resolvePersonaEmotionProfile(persona);
   const weighted = scoreButlerRecommendations({
     bookings: context.allOrders,
     browsingHistory: context.browsingHistory,
@@ -412,21 +438,38 @@ export function generateLocalButlerAiResponse(
 
   const isSurpriseMatch =
     weighted.matchScore >= 91 || /惊喜|福利|升级|隐藏|限量|独家/.test(query);
+  const personaClosing = persona
+    ? `\n${personaProfile.buildReplyClosingTone(persona)}`
+    : '';
+  const resolvedRecommendEmotion: ButlerReplyEmotion = isFestiveQuery
+    ? 'festive'
+    : isSurpriseMatch || (personaProfile.archetype === 'explorer' && weighted.matchScore >= 86)
+    ? 'surprised'
+    : personaProfile.archetype === 'relaxation'
+    ? 'warm'
+    : personaProfile.archetype === 'aesthetic'
+    ? 'thoughtful'
+    : personaProfile.archetype === 'social_festive'
+    ? 'happy'
+    : 'enthusiastic';
+  const resolvedRecommendLabel = isFestiveQuery
+    ? '节庆欢喜'
+    : resolvedRecommendEmotion === 'surprised'
+    ? '惊喜发现'
+    : personaProfile.archetype === 'relaxation'
+    ? '松弛甄选'
+    : personaProfile.archetype === 'aesthetic'
+    ? '诗意甄选'
+    : personaProfile.archetype === 'social_festive'
+    ? '欢喜甄选'
+    : '探索甄选';
 
   return {
-    reply: weighted.bespokeCopy,
+    reply: `${weighted.bespokeCopy}${personaClosing}`,
     capability: 'recommend',
     capabilityLabel: '智能推荐',
-    emotion: isFestiveQuery
-      ? 'festive'
-      : isSurpriseMatch
-      ? 'surprised'
-      : 'enthusiastic',
-    emotionLabel: isFestiveQuery
-      ? '节庆欢喜'
-      : isSurpriseMatch
-      ? '惊喜发现'
-      : '惊喜甄选',
+    emotion: resolvedRecommendEmotion,
+    emotionLabel: resolvedRecommendLabel,
     recommendations: [
       {
         packageId: recPkg1.id,
@@ -456,7 +499,9 @@ export function generateLocalButlerAiResponse(
       actionLabel: '探索套餐详情',
       packageId: recPkg1.id,
     },
-    suggestedQuestions: ['查我的订单与核销码', '莫干山适合几月份去？', '企业团建有什么定制方案？'],
+    suggestedQuestions: persona
+      ? personaProfile.welcomeQuickPrompts.slice(0, 3)
+      : ['查我的订单与核销码', '莫干山适合几月份去？', '企业团建有什么定制方案？'],
   };
 }
 
@@ -518,4 +563,134 @@ export async function fetchButlerServiceAdvisory(payload: {
     throw new Error('实时气象与交通研判返回格式不完整');
   }
   return data as ButlerServiceAdvisoryResponse;
+}
+
+export interface ButlerVoiceProsodyMetrics {
+  durationMs: number;
+  rmsAvg: number;
+  rmsPeak: number;
+  activeSpeechRatio: number;
+  speakingRateHint: string;
+}
+
+export interface ButlerVoiceCommandResponse {
+  transcript: string;
+  toneAnalysis: ButlerVoiceToneAnalysis;
+  controlCommand: ButlerVoiceControlCommand;
+  reply: string;
+  capability: ButlerAiCapability;
+  capabilityLabel: string;
+  emotion?: ButlerReplyEmotion;
+  emotionLabel?: string;
+  actionCard?: ButlerAiActionCard;
+  recommendations?: ButlerAiRecommendationItem[];
+  suggestedQuestions: string[];
+}
+
+export async function submitButlerVoiceCommand(payload: {
+  audioBase64?: string;
+  mimeType?: string;
+  transcript?: string;
+  prosody?: ButlerVoiceProsodyMetrics;
+  activeTab?: 'ai' | 'dispatch' | 'tickets';
+  activeTicketId?: string | null;
+  activeTickets?: Array<{
+    id: string;
+    title: string;
+    category: string;
+    status: string;
+    destination: string;
+  }>;
+  history: ButlerAiChatMessage[];
+  context: ButlerAiContextInput;
+}): Promise<ButlerVoiceCommandResponse> {
+  const activeOrder = payload.context.activeOrder;
+  const res = await fetch('/api/butler/voice-command', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      audioBase64: payload.audioBase64,
+      mimeType: payload.mimeType,
+      transcript: payload.transcript,
+      prosody: payload.prosody,
+      activeTab: payload.activeTab ?? 'ai',
+      activeTicketId: payload.activeTicketId ?? null,
+      history: payload.history.slice(-4).map((h) => ({
+        sender: h.sender,
+        text: h.text,
+      })),
+      context: {
+        activeOrder: activeOrder
+          ? {
+              id: activeOrder.id,
+              packageTitle: activeOrder.packageTitle,
+              destination: activeOrder.destination,
+              checkInDate: activeOrder.checkInDate,
+              status: activeOrder.status,
+              qrPassCode: activeOrder.qrPassCode,
+              totalPrice: activeOrder.totalPrice,
+              guests: activeOrder.guests,
+              steps: activeOrder.steps.map((st) => ({
+                id: st.id,
+                title: st.title,
+                day: st.day,
+                time: st.time,
+                merchant: st.merchant,
+                verified: st.verified,
+                code: st.code,
+              })),
+            }
+          : undefined,
+        allOrders: payload.context.allOrders.map((o) => ({
+          id: o.id,
+          packageTitle: o.packageTitle,
+          destination: o.destination,
+          status: o.status,
+          checkInDate: o.checkInDate,
+          verifiedCount: o.steps.filter((s) => s.verified).length,
+          totalSteps: o.steps.length,
+        })),
+        activeTickets: payload.activeTickets ?? [],
+        travelers: payload.context.travelers.map((t) => ({
+          name: t.name,
+          dietaryOrNeed: t.dietaryOrNeed,
+        })),
+        pointsBalance: payload.context.pointsBalance ?? 0,
+        coupons: (payload.context.coupons ?? []).map((c) => ({
+          id: c.id,
+          title: c.title,
+          discount: c.discountValue,
+          minSpend: c.minSpend,
+        })),
+        vacationPersona: payload.context.vacationPersona
+          ? {
+              title: payload.context.vacationPersona.personaName,
+              tag: payload.context.vacationPersona.personaTag,
+              traits: payload.context.vacationPersona.personaSubTags,
+              idealTheme: payload.context.vacationPersona.idealTheme,
+            }
+          : null,
+        weather: payload.context.weather,
+        catalogPackages: payload.context.catalogPackages.slice(0, 8).map((p) => ({
+          id: p.id,
+          title: p.title,
+          destination: p.destination,
+          theme: p.theme,
+          price: p.price,
+          summary: p.summary,
+        })),
+      },
+    }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Partial<ButlerVoiceCommandResponse> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `语音识别与管家解析异常 (${res.status})`);
+  }
+  if (!data.transcript || !data.toneAnalysis || !data.controlCommand) {
+    throw new Error('语音指令解析返回格式不完整');
+  }
+  return data as ButlerVoiceCommandResponse;
 }

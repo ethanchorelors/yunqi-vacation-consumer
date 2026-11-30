@@ -1232,7 +1232,7 @@ export const InspirationCenterModal: React.FC<InspirationCenterModalProps> = ({
                         {suggestLoading
                           ? '正在进行实时语义联想...'
                           : suggestSource === 'gemini'
-                          ? 'Gemini 实时语义联想'
+                          ? '智能实时语义联想'
                           : '实时语义联想'}
                       </span>
                     </span>

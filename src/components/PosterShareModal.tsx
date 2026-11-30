@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Download,
   Eye,
   EyeOff,
+  Image as ImageIcon,
   Loader2,
   RefreshCw,
   Share2,
@@ -10,12 +11,12 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { getPackageGalleryByThemeOrId } from '../data/resortImagery';
 import { BookingOrder, PackageItem, ThemeKey } from '../types/resort';
 import { MotionSheet } from './MotionPrimitives';
 import {
   AiProductPosterSpec,
   generatePosterDataUrl,
-  THEME_POSTER_PALETTES,
 } from '../utils/posterEngine';
 
 export type PosterShareModalProps =
@@ -50,9 +51,34 @@ export const PosterShareModal: React.FC<PosterShareModalProps> = (props) => {
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [aiSpec, setAiSpec] = useState<AiProductPosterSpec | null>(aiSpecCache);
   const [privacyMask, setPrivacyMask] = useState<boolean>(true);
+  const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [aiRefreshing, setAiRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const galleryPhotos = useMemo(() => {
+    if (isProduct && pkg) {
+      return getPackageGalleryByThemeOrId(pkg.id, pkg.theme, pkg.destination);
+    }
+    if (order) {
+      return getPackageGalleryByThemeOrId(
+        order.packageId,
+        appliedTheme,
+        order.destination
+      );
+    }
+    return [];
+  }, [isProduct, pkg, order, appliedTheme]);
+
+  const safePhotoIdx =
+    galleryPhotos.length > 0
+      ? Math.min(selectedPhotoIdx, galleryPhotos.length - 1)
+      : 0;
+  const activePhoto = galleryPhotos[safePhotoIdx];
+
+  useEffect(() => {
+    setSelectedPhotoIdx(0);
+  }, [pkg?.id, order?.id]);
 
   const renderPoster = useCallback(
     async (specOverride?: AiProductPosterSpec | null, maskOverride?: boolean) => {
@@ -64,6 +90,8 @@ export const PosterShareModal: React.FC<PosterShareModalProps> = (props) => {
             kind: 'product',
             pkg,
             aiSpec: specOverride !== undefined ? specOverride : aiSpec,
+            photoSrc: activePhoto?.src,
+            photoCaption: activePhoto?.caption,
           });
           setPosterUrl(dataUrl);
         } else if (order) {
@@ -72,6 +100,8 @@ export const PosterShareModal: React.FC<PosterShareModalProps> = (props) => {
             order,
             themeOverride: appliedTheme,
             privacyMask: maskOverride !== undefined ? maskOverride : privacyMask,
+            photoSrc: activePhoto?.src,
+            photoCaption: activePhoto?.caption,
           });
           setPosterUrl(dataUrl);
         }
@@ -81,8 +111,21 @@ export const PosterShareModal: React.FC<PosterShareModalProps> = (props) => {
         setLoading(false);
       }
     },
-    [isProduct, pkg, order, appliedTheme, aiSpec, privacyMask]
+    [
+      isProduct,
+      pkg,
+      order,
+      appliedTheme,
+      aiSpec,
+      privacyMask,
+      activePhoto?.src,
+      activePhoto?.caption,
+    ]
   );
+
+  useEffect(() => {
+    setAiSpec(aiSpecCache ?? null);
+  }, [pkg?.id, aiSpecCache]);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,9 +133,13 @@ export const PosterShareModal: React.FC<PosterShareModalProps> = (props) => {
     setError(null);
 
     if (isProduct && pkg) {
-      const existingCache = aiSpecCache ?? null;
-      setAiSpec(existingCache);
-      generatePosterDataUrl({ kind: 'product', pkg, aiSpec: existingCache })
+      generatePosterDataUrl({
+        kind: 'product',
+        pkg,
+        aiSpec,
+        photoSrc: activePhoto?.src,
+        photoCaption: activePhoto?.caption,
+      })
         .then(({ dataUrl }) => {
           if (!cancelled) setPosterUrl(dataUrl);
         })
@@ -110,6 +157,8 @@ export const PosterShareModal: React.FC<PosterShareModalProps> = (props) => {
         order,
         themeOverride: appliedTheme,
         privacyMask,
+        photoSrc: activePhoto?.src,
+        photoCaption: activePhoto?.caption,
       })
         .then(({ dataUrl }) => {
           if (!cancelled) setPosterUrl(dataUrl);
@@ -127,7 +176,16 @@ export const PosterShareModal: React.FC<PosterShareModalProps> = (props) => {
     return () => {
       cancelled = true;
     };
-  }, [isProduct, pkg, order, appliedTheme, aiSpecCache, privacyMask]);
+  }, [
+    isProduct,
+    pkg,
+    order,
+    appliedTheme,
+    aiSpec,
+    privacyMask,
+    activePhoto?.src,
+    activePhoto?.caption,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -148,73 +206,29 @@ export const PosterShareModal: React.FC<PosterShareModalProps> = (props) => {
     }
     setAiRefreshing(true);
     try {
-      const themePalette = THEME_POSTER_PALETTES[appliedTheme];
       const res = await fetch('/api/discover/product-poster', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pkg,
-          palette: {
-            themeName: themePalette.themeName,
-            pri: themePalette.g1b,
-            priDark: themePalette.priDark,
-            priLight: themePalette.accentSoft,
-            acc: themePalette.accent,
-            g1a: themePalette.g1a,
-            g1b: themePalette.g1b,
-            g1c: themePalette.g1c,
-          },
-          variationSeed: Date.now() % 100000,
-        }),
+        body: JSON.stringify({ pkg }),
       });
-      const contentType = res.headers.get('content-type') ?? '';
-      if (!contentType.includes('application/json')) {
-        throw new Error('当前静态演示站尚未接入在线 AI 海报服务，已保留本地海报。');
-      }
       const json = (await res.json()) as {
         poster?: AiProductPosterSpec;
-        posterHeadline?: string;
-        poeticTagline?: string;
-        visualMotif?: string;
-        curatedHighlights?: Array<{ badge?: string; title?: string; detail?: string }>;
         error?: string;
-        code?: string;
       };
-      if (!res.ok) {
-        const message = res.status === 404 || json.code === 'API_NOT_FOUND' || json.code === 'API_KEY_MISSING'
-          ? '在线 AI 海报服务暂不可用，已保留本地海报。'
-          : json.error || 'AI 定制海报生成失败，已保留本地海报。';
-        throw new Error(message);
+      if (!res.ok) throw new Error(json.error || 'AI 定制海报生成失败');
+      if (json.poster) {
+        setAiSpec(json.poster);
+        onCacheAiSpec?.(pkg.id, json.poster);
+        const { dataUrl } = await generatePosterDataUrl({
+          kind: 'product',
+          pkg,
+          aiSpec: json.poster,
+          photoSrc: activePhoto?.src,
+          photoCaption: activePhoto?.caption,
+        });
+        setPosterUrl(dataUrl);
+        onNotify(`已生成「${json.poster.moodTag}」AI 专属推荐海报`);
       }
-      const mappedHighlights = Array.isArray(json.curatedHighlights)
-        ? json.curatedHighlights
-            .filter((item) => item?.title)
-            .slice(0, 3)
-            .map((item) => `${item.badge ? `${item.badge} · ` : ''}${item.title}${item.detail ? `：${item.detail}` : ''}`)
-        : [];
-      const nextSpec = json.poster ?? (json.posterHeadline || json.poeticTagline || json.visualMotif
-        ? {
-            poeticHeadline: json.posterHeadline || pkg.subtitle || pkg.title,
-            editorialSubline: json.poeticTagline || pkg.summary,
-            highlightPills: mappedHighlights.length ? mappedHighlights : pkg.highlights.slice(0, 3),
-            posterPalette: {
-              bgTop: themePalette.bgTop,
-              bgBottom: themePalette.bgBottom,
-              accent: themePalette.accent,
-              accentSoft: themePalette.accentSoft,
-              darkInk: themePalette.darkInk,
-              midInk: themePalette.midInk,
-              lightCard: themePalette.lightCard,
-            },
-            moodTag: json.visualMotif || themePalette.themeName,
-          }
-        : null);
-      if (!nextSpec) throw new Error('在线海报服务暂未返回可用内容，已保留本地海报。');
-      setAiSpec(nextSpec);
-      onCacheAiSpec?.(pkg.id, nextSpec);
-      const { dataUrl } = await generatePosterDataUrl({ kind: 'product', pkg, aiSpec: nextSpec });
-      setPosterUrl(dataUrl);
-      onNotify(`已生成「${nextSpec.moodTag}」AI 专属推荐海报`);
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'AI 海报定制失败，已保留默认海报',
@@ -405,6 +419,55 @@ export const PosterShareModal: React.FC<PosterShareModalProps> = (props) => {
             </div>
           ) : null}
         </div>
+
+        {/* 实景配图切换条 */}
+        {galleryPhotos.length > 1 && (
+          <div className="shrink-0 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-[var(--tx2)]">
+              <span className="inline-flex items-center gap-1 font-semibold text-[var(--tx)]">
+                <ImageIcon className="w-3.5 h-3.5 text-[var(--pri)]" />
+                <span>海报实景配图</span>
+              </span>
+              <span className="truncate max-w-[180px] text-[var(--tx3)]">
+                {activePhoto?.caption}
+              </span>
+            </div>
+            <div
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+              role="radiogroup"
+              aria-label="选择海报实景配图"
+            >
+              {galleryPhotos.map((ph, idx) => {
+                const selected = idx === safePhotoIdx;
+                return (
+                  <button
+                    key={`${ph.src}-${idx}`}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={`使用「${ph.caption}」作为海报配图`}
+                    onClick={() => setSelectedPhotoIdx(idx)}
+                    className={`relative shrink-0 min-h-[44px] w-16 h-11 rounded-xl overflow-hidden border transition-all cursor-pointer ${
+                      selected
+                        ? 'border-[var(--pri)] ring-2 ring-[var(--pri)]/40 opacity-100'
+                        : 'border-[var(--line)] opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    <img
+                      src={ph.src}
+                      alt={ph.alt || ph.caption}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute inset-x-0 bottom-0 px-1 py-0.5 bg-gradient-to-t from-black/80 to-transparent text-[9px] font-medium text-white truncate">
+                      {ph.caption}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* 操作栏 */}
         <div className="space-y-2 shrink-0">

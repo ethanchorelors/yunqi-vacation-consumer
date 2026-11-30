@@ -12,6 +12,7 @@ interface OrderCountdownBannerProps {
   locale?: ItineraryLocale;
   nowMs?: number;
   powerSavingMode?: boolean;
+  isStaticDemo?: boolean;
 }
 
 export const OrderCountdownBanner: React.FC<OrderCountdownBannerProps> = ({
@@ -19,11 +20,10 @@ export const OrderCountdownBanner: React.FC<OrderCountdownBannerProps> = ({
   locale = 'zh',
   nowMs,
   powerSavingMode = false,
+  isStaticDemo = false,
 }) => {
   const isEn = locale === 'en';
-  const isDemoOrder = Boolean(order.isDemoOrder);
   const isPendingPayment = order.status === 'pending_payment';
-  const isUnknownDemoPayment = isDemoOrder && Boolean(order.paymentStatusUnknown);
   const effectiveNow = nowMs ?? Date.now();
 
   const info = useMemo(
@@ -58,17 +58,23 @@ export const OrderCountdownBanner: React.FC<OrderCountdownBannerProps> = ({
           <div className="flex items-center gap-1.5 min-w-0 font-extrabold">
             <Lock className="w-3.5 h-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
             <span className="truncate">
-              {isUnknownDemoPayment
-                ? isEn ? 'Demo payment result unknown · auto-expiry paused' : '支付演练结果未知 · 已暂停自动过期'
-                : isDemoOrder
-                ? isEn ? 'Demo pending · availability unconfirmed' : '演示订单待确认 · 余量待商家确认'
-                : isEn ? 'Pending payment · availability unconfirmed' : '待支付订单 · 余量待商家确认'}
+              {isEn
+                ? isStaticDemo
+                  ? 'Local demo order · no hold or payment'
+                  : 'Locked · Awaiting Payment'
+                : isStaticDemo
+                  ? '本机演示订单 · 不会锁价或扣款'
+                  : '待支付锁价中 · 付款后签发凭证'}
             </span>
           </div>
           <span className="text-[10px] font-bold opacity-90 truncate tabular-nums shrink-0">
-            {isEn
-              ? `${order.checkInDate} · ${isUnknownDemoPayment ? lifecycleInfo.deadline.remainingTextEn : `left ${lifecycleInfo.deadline.remainingTextEn}`}`
-              : `${order.checkInDate} 入住 · ${isUnknownDemoPayment ? lifecycleInfo.deadline.remainingTextZh : `剩 ${lifecycleInfo.deadline.remainingTextZh}`}`}
+            {isStaticDemo
+              ? isEn
+                ? `${order.checkInDate} · demo only`
+                : `${order.checkInDate} 入住 · 演示记录`
+              : isEn
+                ? `${order.checkInDate} · ${lifecycleInfo.deadline.remainingTextEn}`
+                : `${order.checkInDate} 入住 · 剩 ${lifecycleInfo.deadline.remainingTextZh}`}
           </span>
         </motion.div>
       ) : (
@@ -95,24 +101,12 @@ export const OrderCountdownBanner: React.FC<OrderCountdownBannerProps> = ({
               <Clock className="w-3.5 h-3.5 shrink-0" />
             )}
             <span className="truncate">
-            {isDemoOrder
-              ? info.phase === 'ended'
-                ? info.progressPct === 100
-                  ? isEn ? 'Demo steps marked complete' : '演示节点已全部标记'
-                  : isEn ? 'Demo itinerary date has passed' : '演示行程日期已过'
-                : info.phase === 'ongoing'
-                ? isEn ? 'Demo itinerary preview' : '演示行程预览中'
-                : isEn ? `Demo departure · ${info.labelEn}` : `演示出发 · ${info.labelZh}`
-              : isEn ? info.labelEn : info.labelZh}
+              {isEn ? info.labelEn : info.labelZh}
             </span>
           </div>
 
           <span className="text-[10px] font-semibold opacity-85 truncate tabular-nums shrink-0">
-            {isDemoOrder
-              ? isEn
-                ? `Demo progress ${order.steps.filter((step) => step.verified).length}/${order.steps.length} · no real service or verification`
-                : `演示进度 ${order.steps.filter((step) => step.verified).length}/${order.steps.length} · 未发生实际履约或核销`
-              : isEn ? info.subLabelEn : info.subLabelZh}
+            {isEn ? info.subLabelEn : info.subLabelZh}
           </span>
         </motion.div>
       )}

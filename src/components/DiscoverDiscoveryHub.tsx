@@ -379,7 +379,7 @@ export const DiscoverDiscoveryHub: React.FC<DiscoverDiscoveryHubProps> = ({
               暂无同时满足以上条件的产品，试试在智能灵感中心减少一个筛选标签。
             </div>
           ) : (
-            <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-3.5 items-stretch">
+            <div className="grid grid-cols-1 min-[520px]:grid-cols-2 lg:grid-cols-3 gap-3.5 items-stretch">
               {filteredList.map(({ pkg, personaScore, couponSavings, metrics }, idx) => (
                 <motion.div
                   key={pkg.id}

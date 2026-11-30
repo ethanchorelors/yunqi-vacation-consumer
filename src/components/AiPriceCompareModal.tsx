@@ -425,7 +425,7 @@ export const AiPriceCompareModal: React.FC<AiPriceCompareModalProps> = ({
                   </div>
                   <div className="space-y-1">
                     <div className="text-xs font-extrabold text-[var(--tx)]">
-                      Gemini 正在分析{pkg.destination}同品质基准价...
+                      正在分析{pkg.destination}同品质基准价...
                     </div>
                     <p className="text-[11px] text-[var(--tx3)] max-w-[260px]">
                       正在对照同主题同天数套餐行情与您的预订习惯，生成性价比区间与洼地策略

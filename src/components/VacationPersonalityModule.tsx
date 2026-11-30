@@ -169,7 +169,7 @@ export const VacationPersonalityModule: React.FC<
 
   const fetchQuizQuestions = useCallback(async () => {
     if (!isOnline) {
-      setQuizError('当前处于离线状态，联网后即可由 Gemini 为您定制 5 道专属测试题。');
+      setQuizError('当前处于离线状态，联网后即可为您定制 5 道专属测试题。');
       setQuizLoading(false);
       return;
     }
@@ -194,7 +194,7 @@ export const VacationPersonalityModule: React.FC<
         error?: string;
       };
       if (!res.ok) {
-        throw new Error(data.error || 'Gemini 测试题生成失败，请稍后重试');
+        throw new Error(data.error || '智能测试题生成失败，请稍后重试');
       }
       if (!Array.isArray(data.questions) || data.questions.length < 5) {
         throw new Error('未能获取到完整的 5 道人格测试题');
@@ -318,7 +318,7 @@ export const VacationPersonalityModule: React.FC<
           <p className="text-[11px] text-[var(--tx2)] mt-0.5 leading-relaxed">
             {savedPersona
               ? savedPersona.analysis
-              : `结合你的偏好（${behaviorProfile.summary}），由 Gemini 生成 5 道趣味情境题并定制选品`}
+              : `结合你的偏好（${behaviorProfile.summary}），智能生成 5 道趣味情境题并定制选品`}
           </p>
         </div>
 
@@ -423,7 +423,7 @@ export const VacationPersonalityModule: React.FC<
                 key="personality-quiz-sheet"
                 onClose={() => setModalOpen(false)}
                 dataTheme={activeResult ? activeResult.idealTheme : 'neutral'}
-                ariaLabel="Gemini 度假人格测评"
+                ariaLabel="智能度假人格测评"
                 backdropClassName="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end justify-center"
                 sheetClassName="bg-[var(--card)] text-[var(--tx)] w-full max-w-[390px] sm:max-w-[480px] lg:max-w-[640px] rounded-t-3xl px-4 sm:px-6 pt-2.5 pb-6 space-y-4 shadow-2xl border-t border-[var(--line)] max-h-[90vh] overflow-y-auto"
               >
@@ -432,7 +432,7 @@ export const VacationPersonalityModule: React.FC<
                     <div className="min-w-0">
                       <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[var(--pri-d)]">
                         <Sparkles className="w-3.5 h-3.5 text-[var(--acc)] shrink-0" />
-                        <span>Gemini 度假人格测评</span>
+                        <span>智能度假人格测评</span>
                       </div>
                       <h3 className="text-base font-extrabold text-[var(--tx)] mt-0.5">
                         {activeResult
@@ -455,7 +455,7 @@ export const VacationPersonalityModule: React.FC<
                     <div className="py-10 flex flex-col items-center justify-center gap-3 text-center">
                       <Loader2 className="w-6 h-6 animate-spin text-[var(--pri-d)]" />
                       <div className="text-xs font-extrabold text-[var(--tx)]">
-                        Gemini 正在读取你的浏览与收藏偏好...
+                        正在读取你的浏览与收藏偏好...
                       </div>
                       <p className="text-[11px] text-[var(--tx2)] max-w-[260px] leading-relaxed">
                         正在为你定制 5 道有趣的度假人格情境题

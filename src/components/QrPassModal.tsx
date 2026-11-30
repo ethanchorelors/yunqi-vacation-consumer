@@ -94,7 +94,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
   return (
     <MotionSheet
       onClose={onClose}
-      ariaLabel={currentOrder?.isDemoOrder ? '演示通行码样式预览（不可实际核销）' : '一价全包统一核销码'}
+      ariaLabel="一价全包统一核销码"
       dataTheme={currentOrder?.theme}
       powerSavingMode={powerSavingMode}
       showHandle={false}
@@ -106,10 +106,10 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
       <div className="w-full flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <h2 className="text-base sm:text-lg font-bold text-[var(--tx)] truncate">
-            {currentOrder?.isDemoOrder ? '演示通行码样式预览 · 不可核销' : '云栖统一核销通行证'}
+            云栖统一核销通行证
           </h2>
           <p className="text-[11px] sm:text-xs text-[var(--tx2)] font-normal truncate mt-0.5">
-            {currentOrder?.isDemoOrder ? '仅为本地样式示例，不代表真实支付、库存、商家确认或可实际使用' : '住宿、餐饮、船票与玩乐项目共用此码'}
+            住宿、餐饮、船票与玩乐项目共用此码
           </p>
         </div>
         <button
@@ -121,12 +121,6 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
           <X className="w-[18px] h-[18px]" strokeWidth={1.65} />
         </button>
       </div>
-
-      {currentOrder?.isDemoOrder && (
-        <div role="note" className="w-full rounded-xl border border-amber-300/80 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[10.5px] leading-relaxed text-amber-950 dark:text-amber-100">
-          演示凭证：未连接真实支付、库存或商家核销系统。请勿将此码用于实际入住、消费或核销；下方操作只会在本地模拟状态变化。
-        </div>
-      )}
 
       {!currentOrder ? (
         <div className="py-8 text-center text-xs text-[var(--tx2)]">
@@ -190,7 +184,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
             onPointerUp={clearQrLongPress}
             onPointerCancel={clearQrLongPress}
             onPointerLeave={clearQrLongPress}
-            title={currentOrder?.isDemoOrder ? '长按复制演示码并提亮预览' : '长按二维码复制通行码并提亮'}
+            title="长按二维码复制通行码并提亮"
             className={`relative overflow-hidden w-full max-w-[260px] sm:max-w-[280px] mx-auto p-3 sm:p-4 rounded-2xl backdrop-blur-sm flex flex-col items-center justify-center text-center shrink-0 select-none transition-all duration-200 ${
               isHighBrightness
                 ? 'bg-white ring-2 ring-[var(--pri)] shadow-[0_0_28px_rgba(255,255,255,0.65)]'
@@ -336,11 +330,11 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
               {copiedCodeFeedback ? (
                 <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-500 font-semibold">
                   <Check className="w-3.5 h-3.5 shrink-0" />
-                  <span>{currentOrder.isDemoOrder ? '已复制演示码 · 仅供预览' : '已复制通行码 · 已提亮核销屏'}</span>
+                  <span>已复制通行码 · 已提亮核销屏</span>
                 </span>
               ) : (
                 <span className="text-[var(--tx3)]">
-                  {currentOrder.isDemoOrder ? '长按可复制演示码并提亮预览' : '长按二维码可复制码号并提亮'}
+                  长按二维码可复制码号并提亮
                 </span>
               )}
             </div>
@@ -355,23 +349,21 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
                         <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                        <span>{currentOrder.isDemoOrder ? '本地演示节点已全部标记' : '本单全部服务已圆满核销'}</span>
+                        <span>本单全部服务已圆满核销</span>
                       </div>
                       <span className="text-[11px] sm:text-xs font-extrabold text-[var(--acc)] tabular-nums">
-                        {currentOrder.isDemoOrder ? '演示金额' : '实付'} ¥{settlement.invoiceableAmount.toLocaleString()}
+                        实付 ¥{settlement.invoiceableAmount.toLocaleString()}
                       </span>
                     </div>
                     <div className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80 tabular-nums leading-snug">
-                      {currentOrder.isDemoOrder ? '演示流程 · 模拟状态' : `${settlement.paymentMethodLabel} · 已履约 `}{' '}
+                      {settlement.paymentMethodLabel} · 已履约{' '}
                       {settlement.verifiedStepsCount}/{settlement.totalStepsCount} 项
                       {settlement.pointsEarned > 0
-                        ? currentOrder.isDemoOrder
-                          ? ` · 模拟积分 +${settlement.pointsEarned}`
-                          : ` · 返 +${settlement.pointsEarned} 积分`
+                        ? ` · 返 +${settlement.pointsEarned} 积分`
                         : ''}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {onOpenInvoiceModal && settlement.invoiceEligible && !currentOrder.isDemoOrder && (
+                      {onOpenInvoiceModal && settlement.invoiceEligible && (
                         <button
                           type="button"
                           onClick={() => {
@@ -386,7 +378,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
                           </span>
                         </button>
                       )}
-                      {onOpenReview && !currentOrder.isDemoOrder && (
+                      {onOpenReview && (
                         <button
                           type="button"
                           onClick={() => {
@@ -409,7 +401,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
 
           <div className="w-full flex flex-col items-center gap-2 shrink-0">
             <div className="text-xs font-semibold text-[var(--tx2)] text-center shrink-0">
-              {currentOrder.isDemoOrder ? '本地演示进度（点击模拟核销）' : '商家核销进度（点击模拟扫码）：'}
+              商家核销进度（点击模拟扫码）：
             </div>
             {currentOrder.steps.map((step) => (
               <button
@@ -432,9 +424,7 @@ export const QrPassModal: React.FC<QrPassModalProps> = ({
                   }`}
                 >
                   <AnimatedVerifyIcon verified={step.verified} sizeClass="w-4 h-4" />
-                  <span>{currentOrder.isDemoOrder
-                    ? step.verified ? '演示已核销' : '待演示核销'
-                    : step.verified ? '已核销' : '待扫码'}</span>
+                  <span>{step.verified ? '已核销' : '待扫码'}</span>
                 </span>
               </button>
             ))}

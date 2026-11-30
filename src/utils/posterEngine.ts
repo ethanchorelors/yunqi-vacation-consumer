@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
 import { THEME_LIBRARY } from '../data/resortData';
+import { getPackageGalleryByThemeOrId } from '../data/resortImagery';
 import { BookingOrder, PackageItem, ThemeKey } from '../types/resort';
 
 export interface ThemePosterPalette {
@@ -177,6 +178,8 @@ export type PosterRenderInput =
       kind: 'product';
       pkg: PackageItem;
       aiSpec?: AiProductPosterSpec | null;
+      photoSrc?: string;
+      photoCaption?: string;
     }
   | {
       kind: 'order';
@@ -184,6 +187,8 @@ export type PosterRenderInput =
       themeOverride?: ThemeKey;
       /** 公开分享时默认开启脱敏，隐藏订单号与核销码原文 */
       privacyMask?: boolean;
+      photoSrc?: string;
+      photoCaption?: string;
     };
 
 const FONT_SANS =
@@ -417,12 +422,148 @@ export function maskVoucherCodeForPoster(code: string): string {
   return `${trimmed.slice(0, 2)}****`;
 }
 
+async function loadPosterImage(src: string): Promise<HTMLImageElement | null> {
+  if (!src || typeof Image === 'undefined') return null;
+  return new Promise<HTMLImageElement | null>((resolve) => {
+    let settled = false;
+    const finish = (img: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    const timer = window.setTimeout(() => finish(null), 6000);
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    if (/^https?:\/\//i.test(src)) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        finish(img);
+      } else {
+        finish(null);
+      }
+    };
+    img.onerror = () => finish(null);
+    img.src = src;
+  });
+}
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return;
+  const scale = Math.max(w / iw, h / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  const dx = x + (w - dw) / 2;
+  const dy = y + (h - dh) / 2;
+  ctx.drawImage(img, dx, dy, dw, dh);
+}
+
+function drawPosterPhotoShowcase(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  img: HTMLImageElement | null,
+  palette: ThemePosterPalette,
+  caption: string,
+  subCaption: string,
+  badgeText?: string
+) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.3)';
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetY = 12;
+  ctx.fillStyle = palette.g1c;
+  drawRoundRect(ctx, x, y, w, h, 28);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  drawRoundRect(ctx, x, y, w, h, 28);
+  ctx.clip();
+
+  if (img) {
+    drawCoverImage(ctx, img, x, y, w, h);
+  } else {
+    const fallbackGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+    fallbackGrad.addColorStop(0, palette.g1a);
+    fallbackGrad.addColorStop(0.55, palette.g1b);
+    fallbackGrad.addColorStop(1, palette.g1c);
+    ctx.fillStyle = fallbackGrad;
+    ctx.fillRect(x, y, w, h);
+    drawScenicBackdrop(ctx, x, y, w, h, palette.scenicTone);
+  }
+
+  // Subtle top highlight & bottom measured contrast scrim for caption legibility
+  const topScrim = ctx.createLinearGradient(x, y, x, y + 64);
+  topScrim.addColorStop(0, 'rgba(0,0,0,0.2)');
+  topScrim.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = topScrim;
+  ctx.fillRect(x, y, w, 64);
+
+  const bottomScrim = ctx.createLinearGradient(x, y + h * 0.48, x, y + h);
+  bottomScrim.addColorStop(0, 'rgba(0,0,0,0)');
+  bottomScrim.addColorStop(0.6, 'rgba(0,0,0,0.34)');
+  bottomScrim.addColorStop(1, 'rgba(0,0,0,0.72)');
+  ctx.fillStyle = bottomScrim;
+  ctx.fillRect(x, y + h * 0.48, w, h * 0.52);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 22px ${FONT_SANS}`;
+  const captionLine = wrapTextLines(ctx, caption, w - 250, 1)[0] ?? caption;
+  ctx.fillText(captionLine, x + 28, y + h - 48);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.84)';
+  ctx.font = `500 17px ${FONT_SANS}`;
+  const subLine = wrapTextLines(ctx, subCaption, w - 250, 1)[0] ?? subCaption;
+  ctx.fillText(subLine, x + 28, y + h - 22);
+
+  if (badgeText) {
+    ctx.font = `700 16px ${FONT_SANS}`;
+    const badgeW = Math.min(200, ctx.measureText(badgeText).width + 30);
+    const bx = x + w - 24 - badgeW;
+    const by = y + h - 56;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    drawRoundRect(ctx, bx, by, badgeW, 34, 17);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(badgeText, bx + 15, by + 23);
+  }
+
+  ctx.restore();
+
+  // Crisp frame hairline border
+  ctx.save();
+  drawRoundRect(ctx, x, y, w, h, 28);
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+}
+
 async function renderProductPosterCanvas(
   ctx: CanvasRenderingContext2D,
   W: number,
   H: number,
   pkg: PackageItem,
-  aiSpec?: AiProductPosterSpec | null
+  aiSpec?: AiProductPosterSpec | null,
+  photoSrc?: string,
+  photoCaption?: string
 ): Promise<{ dataUrl: string; usedAiSpec: AiProductPosterSpec | null }> {
   const fallbackPalette = THEME_POSTER_PALETTES[pkg.theme];
   const palette: ThemePosterPalette = aiSpec?.posterPalette
@@ -433,6 +574,15 @@ async function renderProductPosterCanvas(
       }
     : fallbackPalette;
   const themeMeta = THEME_LIBRARY[pkg.theme];
+  const defaultGalleryPhoto = getPackageGalleryByThemeOrId(
+    pkg.id,
+    pkg.theme,
+    pkg.destination
+  )[0];
+  const resolvedPhotoSrc = photoSrc || defaultGalleryPhoto?.src || '';
+  const resolvedPhotoCaption =
+    photoCaption || defaultGalleryPhoto?.caption || `${pkg.destination}实景风光`;
+  const heroPhotoImg = await loadPosterImage(resolvedPhotoSrc);
 
   const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
   bgGrad.addColorStop(0, palette.bgTop);
@@ -440,115 +590,143 @@ async function renderProductPosterCanvas(
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, W, H);
 
-  drawScenicBackdrop(ctx, 0, 0, W, 390, palette.scenicTone);
+  drawScenicBackdrop(ctx, 0, 0, W, 380, palette.scenicTone);
 
   // Header brand badge
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  drawRoundRect(ctx, 56, 52, 232, 42, 21);
+  drawRoundRect(ctx, 48, 46, 232, 40, 20);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `700 20px ${FONT_SANS}`;
-  ctx.fillText('云栖度假 · 精选套餐推荐', 76, 80);
+  ctx.font = `700 19px ${FONT_SANS}`;
+  ctx.fillText('云栖度假 · 精选套餐推荐', 67, 73);
 
-  // Theme pill
+  // Theme badge
   const themeLabel = aiSpec?.moodTag
     ? `${themeMeta.name} · ${aiSpec.moodTag}`
     : `${themeMeta.name}主题`;
-  ctx.font = `700 20px ${FONT_SANS}`;
-  const themeTagW = Math.min(260, ctx.measureText(themeLabel).width + 44);
+  ctx.font = `700 19px ${FONT_SANS}`;
+  const themeTagW = Math.min(270, ctx.measureText(themeLabel).width + 42);
   ctx.fillStyle = 'rgba(255,255,255,0.18)';
-  drawRoundRect(ctx, W - 56 - themeTagW, 52, themeTagW, 42, 21);
+  drawRoundRect(ctx, W - 48 - themeTagW, 46, themeTagW, 40, 20);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(themeLabel, W - 56 - themeTagW + 22, 80);
+  ctx.fillText(themeLabel, W - 48 - themeTagW + 21, 73);
 
   // Destination & duration
   ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  ctx.font = `600 24px ${FONT_SANS}`;
+  ctx.font = `600 22px ${FONT_SANS}`;
   ctx.fillText(
     `${pkg.destination} · ${pkg.duration} · ${pkg.sceneTag}`,
-    56,
-    144
+    48,
+    126
   );
 
   // Main title
   const headlineText = aiSpec?.poeticHeadline || pkg.title;
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `700 44px ${FONT_SERIF}`;
-  const titleLines = wrapTextLines(ctx, headlineText, W - 112, 2);
+  ctx.font = `700 42px ${FONT_SERIF}`;
+  const titleLines = wrapTextLines(ctx, headlineText, W - 96, 2);
   titleLines.forEach((line, idx) => {
-    ctx.fillText(line, 56, 204 + idx * 54);
+    ctx.fillText(line, 48, 180 + idx * 50);
   });
 
   // Subtitle
   const sublineText = aiSpec?.editorialSubline || pkg.subtitle || pkg.summary;
   ctx.fillStyle = 'rgba(255,255,255,0.88)';
-  ctx.font = `500 21px ${FONT_SANS}`;
-  const subLines = wrapTextLines(ctx, sublineText, W - 112, 2);
-  const subStartY = titleLines.length > 1 ? 304 : 258;
+  ctx.font = `500 20px ${FONT_SANS}`;
+  const subLines = wrapTextLines(ctx, sublineText, W - 96, 2);
+  const subStartY = titleLines.length > 1 ? 276 : 230;
   subLines.forEach((line, idx) => {
-    ctx.fillText(line, 56, subStartY + idx * 30);
+    ctx.fillText(line, 48, subStartY + idx * 28);
   });
 
-  // Light card container
+  // Featured scenic photograph showcase
+  const photoX = 44;
+  const photoY = 336;
+  const photoW = W - 88;
+  const photoH = 334;
+  drawPosterPhotoShowcase(
+    ctx,
+    photoX,
+    photoY,
+    photoW,
+    photoH,
+    heroPhotoImg,
+    palette,
+    resolvedPhotoCaption,
+    `${pkg.destination} · 实景风物甄选`,
+    `★ ${pkg.rating.toFixed(1)} 精选口碑`
+  );
+
+  // Light ticket card container
   const cardX = 44;
-  const cardY = 382;
+  const cardY = 692;
   const cardW = W - 88;
-  const cardH = H - cardY - 46;
+  const cardH = H - cardY - 44;
 
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.28)';
   ctx.shadowBlur = 32;
   ctx.shadowOffsetY = 12;
   ctx.fillStyle = palette.lightCard;
-  drawRoundRect(ctx, cardX, cardY, cardW, cardH, 32);
+  drawRoundRect(ctx, cardX, cardY, cardW, cardH, 30);
   ctx.fill();
   ctx.restore();
 
   // Rating / sold / price strip
   ctx.fillStyle = palette.accentSoft;
-  drawRoundRect(ctx, cardX + 34, cardY + 34, cardW - 68, 126, 20);
+  drawRoundRect(ctx, cardX + 32, cardY + 28, cardW - 64, 112, 20);
   ctx.fill();
 
   ctx.fillStyle = palette.darkInk;
-  ctx.font = `800 26px ${FONT_SANS}`;
-  ctx.fillText(pkg.title, cardX + 56, cardY + 78);
+  ctx.font = `800 25px ${FONT_SANS}`;
+  const cardTitleLine =
+    wrapTextLines(ctx, pkg.title, cardW - 290, 1)[0] ?? pkg.title;
+  ctx.fillText(cardTitleLine, cardX + 52, cardY + 70);
 
   ctx.fillStyle = palette.midInk;
-  ctx.font = `600 20px ${FONT_SANS}`;
+  ctx.font = `600 18px ${FONT_SANS}`;
   ctx.fillText(
     `评分 ★ ${pkg.rating.toFixed(1)} · 已售 ${pkg.soldCount} 份 · ${pkg.serviceCount} 项全包权益`,
-    cardX + 56,
-    cardY + 114
+    cardX + 52,
+    cardY + 108
   );
 
   ctx.fillStyle = palette.accent;
-  ctx.font = `800 38px ${FONT_SANS}`;
+  ctx.font = `800 36px ${FONT_SANS}`;
   const priceStr = `¥${pkg.price.toLocaleString()}`;
   const priceW = ctx.measureText(priceStr).width;
-  ctx.fillText(priceStr, cardX + cardW - 56 - priceW, cardY + 112);
+  ctx.fillText(priceStr, cardX + cardW - 52 - priceW, cardY + 82);
 
   if (pkg.originalPrice) {
     ctx.fillStyle = palette.midInk;
-    ctx.font = `600 18px ${FONT_SANS}`;
+    ctx.font = `600 17px ${FONT_SANS}`;
     const origStr = `原价 ¥${pkg.originalPrice.toLocaleString()}`;
     const origW = ctx.measureText(origStr).width;
-    ctx.fillText(origStr, cardX + cardW - 56 - origW, cardY + 144);
+    const origX = cardX + cardW - 52 - origW;
+    const origY = cardY + 114;
+    ctx.fillText(origStr, origX, origY);
+    ctx.strokeStyle = palette.midInk;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(origX, origY - 6);
+    ctx.lineTo(origX + origW, origY - 6);
+    ctx.stroke();
   }
 
   // Highlights
   const highlights =
     aiSpec?.highlightPills?.length ? aiSpec.highlightPills : pkg.highlights;
-  let py = cardY + 196;
+  let py = cardY + 178;
   ctx.fillStyle = palette.darkInk;
-  ctx.font = `800 22px ${FONT_SANS}`;
-  ctx.fillText('一价全包核心礼遇', cardX + 36, py);
-  py += 20;
+  ctx.font = `800 21px ${FONT_SANS}`;
+  ctx.fillText('一价全包核心礼遇', cardX + 34, py);
+  py += 18;
 
-  const displayItems =
+  const allItems =
     pkg.services.length > 0
-      ? pkg.services.slice(0, 5)
-      : highlights.slice(0, 5).map((h, i) => ({
+      ? pkg.services
+      : highlights.map((h, i) => ({
           id: `hl-${i}`,
           category: '精选权益',
           title: h,
@@ -557,50 +735,61 @@ async function renderProductPosterCanvas(
           detail: h,
           location: pkg.destination,
         }));
+  const displayItems = allItems.slice(0, 4);
 
   displayItems.forEach((svc, idx) => {
-    const rowY = py + idx * 78;
+    const rowY = py + idx * 72;
     ctx.fillStyle = '#FFFFFF';
-    drawRoundRect(ctx, cardX + 34, rowY, cardW - 68, 66, 16);
+    drawRoundRect(ctx, cardX + 32, rowY, cardW - 64, 62, 15);
     ctx.fill();
     ctx.strokeStyle = 'rgba(15,23,42,0.08)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.fillStyle = palette.accentSoft;
-    drawRoundRect(ctx, cardX + 48, rowY + 15, 36, 36, 10);
+    drawRoundRect(ctx, cardX + 46, rowY + 14, 34, 34, 9);
     ctx.fill();
     ctx.fillStyle = palette.accent;
-    ctx.font = `800 18px ${FONT_SANS}`;
-    ctx.fillText(String(idx + 1).padStart(2, '0'), cardX + 55, rowY + 40);
+    ctx.font = `800 17px ${FONT_SANS}`;
+    ctx.fillText(String(idx + 1).padStart(2, '0'), cardX + 52, rowY + 37);
 
     ctx.fillStyle = palette.darkInk;
-    ctx.font = `700 22px ${FONT_SANS}`;
+    ctx.font = `700 21px ${FONT_SANS}`;
     ctx.fillText(
-      wrapTextLines(ctx, svc.title, cardW - 220, 1)[0] ?? svc.title,
-      cardX + 100,
-      rowY + 34
+      wrapTextLines(ctx, svc.title, cardW - 210, 1)[0] ?? svc.title,
+      cardX + 94,
+      rowY + 31
     );
 
     ctx.fillStyle = palette.midInk;
-    ctx.font = `500 17px ${FONT_SANS}`;
+    ctx.font = `500 16px ${FONT_SANS}`;
     const subMeta = [svc.category, svc.merchant, highlights[idx]]
       .filter(Boolean)
       .slice(0, 2)
       .join(' · ');
     ctx.fillText(
-      wrapTextLines(ctx, subMeta, cardW - 220, 1)[0] ?? subMeta,
-      cardX + 100,
-      rowY + 56
+      wrapTextLines(ctx, subMeta, cardW - 210, 1)[0] ?? subMeta,
+      cardX + 94,
+      rowY + 52
     );
   });
+
+  if (allItems.length > displayItems.length) {
+    ctx.fillStyle = palette.midInk;
+    ctx.font = `600 17px ${FONT_SANS}`;
+    ctx.fillText(
+      `另含 ${allItems.length - displayItems.length} 项全包权益，扫码查看完整清单`,
+      cardX + 36,
+      py + displayItems.length * 72 + 16
+    );
+  }
 
   // Perforated stub divider
   const dividerY = cardY + cardH - 210;
   drawPerforatedTicketDivider(ctx, cardX, cardW, dividerY, palette.bgBottom);
 
   // QR area
-  const qrSize = 148;
+  const qrSize = 144;
   const qrX = cardX + 40;
   const qrY = dividerY + 28;
   const shareUrl = `https://yunqi.resort/pkg/${encodeURIComponent(pkg.id)}`;
@@ -618,20 +807,25 @@ async function renderProductPosterCanvas(
 
   const infoX = qrX + qrSize + 32;
   ctx.fillStyle = palette.darkInk;
-  ctx.font = `800 25px ${FONT_SANS}`;
-  ctx.fillText('扫码查看实时档期与详情', infoX, qrY + 42);
+  ctx.font = `800 24px ${FONT_SANS}`;
+  ctx.fillText('扫码查看实时档期与详情', infoX, qrY + 40);
 
   ctx.fillStyle = palette.midInk;
-  ctx.font = `500 19px ${FONT_SANS}`;
+  ctx.font = `500 18px ${FONT_SANS}`;
   ctx.fillText(
     `${pkg.destination} · 支持阶梯退改与在线选券`,
     infoX,
-    qrY + 78
+    qrY + 76
   );
 
   ctx.fillStyle = palette.accent;
-  ctx.font = `700 20px ${FONT_SANS}`;
-  ctx.fillText(`# ${highlights.slice(0, 3).join('  # ')}`, infoX, qrY + 122);
+  ctx.font = `700 19px ${FONT_SANS}`;
+  const tagLine = `# ${highlights.slice(0, 3).join('  # ')}`;
+  ctx.fillText(
+    wrapTextLines(ctx, tagLine, cardX + cardW - infoX - 36, 1)[0] ?? tagLine,
+    infoX,
+    qrY + 118
+  );
 
   return {
     dataUrl: canvasToDataUrl(ctx.canvas),
@@ -645,14 +839,28 @@ async function renderOrderPosterCanvas(
   H: number,
   order: BookingOrder,
   themeOverride?: ThemeKey,
-  privacyMask = true
+  privacyMask = true,
+  photoSrc?: string,
+  photoCaption?: string
 ): Promise<{ dataUrl: string }> {
-  const palette = THEME_POSTER_PALETTES[themeOverride ?? order.theme];
-  const themeMeta = THEME_LIBRARY[themeOverride ?? order.theme];
+  const effectiveTheme = themeOverride ?? order.theme;
+  const palette = THEME_POSTER_PALETTES[effectiveTheme];
+  const themeMeta = THEME_LIBRARY[effectiveTheme];
   const verifiedCount = order.steps.filter((s) => s.verified).length;
   const displayOrderId = privacyMask
     ? maskOrderIdForPoster(order.id)
     : order.id;
+  const defaultGalleryPhoto = getPackageGalleryByThemeOrId(
+    order.packageId,
+    effectiveTheme,
+    order.destination
+  )[0];
+  const resolvedPhotoSrc = photoSrc || defaultGalleryPhoto?.src || '';
+  const resolvedPhotoCaption =
+    photoCaption ||
+    defaultGalleryPhoto?.caption ||
+    `${order.destination} · 行程留念`;
+  const heroPhotoImg = await loadPosterImage(resolvedPhotoSrc);
 
   const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
   bgGrad.addColorStop(0, palette.bgTop);
@@ -660,92 +868,106 @@ async function renderOrderPosterCanvas(
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, W, H);
 
-  drawScenicBackdrop(ctx, 0, 0, W, 380, palette.scenicTone);
+  drawScenicBackdrop(ctx, 0, 0, W, 360, palette.scenicTone);
 
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  drawRoundRect(ctx, 56, 52, 232, 42, 21);
+  drawRoundRect(ctx, 48, 46, 232, 40, 20);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `700 20px ${FONT_SANS}`;
+  ctx.font = `700 19px ${FONT_SANS}`;
   ctx.fillText(
     privacyMask ? '云栖度假 · 行程分享卡片' : '云栖度假 · 专属行程单',
-    76,
-    80
+    67,
+    73
   );
 
   const themeTagText = `${themeMeta.name}主题`;
-  ctx.font = `700 20px ${FONT_SANS}`;
-  const themeTagW = ctx.measureText(themeTagText).width + 44;
+  ctx.font = `700 19px ${FONT_SANS}`;
+  const themeTagW = ctx.measureText(themeTagText).width + 42;
   ctx.fillStyle = 'rgba(255,255,255,0.18)';
-  drawRoundRect(ctx, W - 56 - themeTagW, 52, themeTagW, 42, 21);
+  drawRoundRect(ctx, W - 48 - themeTagW, 46, themeTagW, 40, 20);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(themeTagText, W - 56 - themeTagW + 22, 80);
+  ctx.fillText(themeTagText, W - 48 - themeTagW + 21, 73);
 
-  ctx.fillStyle = 'rgba(255,255,255,0.88)';
-  ctx.font = `600 24px ${FONT_SANS}`;
-  ctx.fillText(`${order.destination} · ${order.checkInDate} 入住`, 56, 150);
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.font = `600 22px ${FONT_SANS}`;
+  ctx.fillText(`${order.destination} · ${order.checkInDate} 入住`, 48, 126);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `700 48px ${FONT_SERIF}`;
-  const titleLines = wrapTextLines(ctx, order.packageTitle, W - 112, 2);
+  ctx.font = `700 44px ${FONT_SERIF}`;
+  const titleLines = wrapTextLines(ctx, order.packageTitle, W - 96, 2);
   titleLines.forEach((line, idx) => {
-    ctx.fillText(line, 56, 212 + idx * 60);
+    ctx.fillText(line, 48, 180 + idx * 52);
   });
 
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.font = `500 22px ${FONT_SANS}`;
+  ctx.font = `500 20px ${FONT_SANS}`;
   const metaLine = `订单号 ${displayOrderId} · ${order.guests} · 核销进度 ${verifiedCount}/${order.steps.length}`;
-  ctx.fillText(metaLine, 56, titleLines.length > 1 ? 326 : 272);
+  ctx.fillText(metaLine, 48, titleLines.length > 1 ? 280 : 232);
+
+  // Featured scenic photograph showcase
+  drawPosterPhotoShowcase(
+    ctx,
+    44,
+    310,
+    W - 88,
+    304,
+    heroPhotoImg,
+    palette,
+    resolvedPhotoCaption,
+    `${order.destination} · ${order.checkInDate} 旅程风光`,
+    privacyMask ? '行程分享留念' : '专属行程凭证'
+  );
 
   const cardX = 44;
-  const cardY = 368;
+  const cardY = 636;
   const cardW = W - 88;
-  const cardH = H - cardY - 46;
+  const cardH = H - cardY - 44;
 
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.28)';
   ctx.shadowBlur = 32;
   ctx.shadowOffsetY = 12;
   ctx.fillStyle = palette.lightCard;
-  drawRoundRect(ctx, cardX, cardY, cardW, cardH, 32);
+  drawRoundRect(ctx, cardX, cardY, cardW, cardH, 30);
   ctx.fill();
   ctx.restore();
 
   ctx.fillStyle = palette.accentSoft;
-  drawRoundRect(ctx, cardX + 34, cardY + 34, cardW - 68, 96, 20);
+  drawRoundRect(ctx, cardX + 32, cardY + 28, cardW - 64, 88, 18);
   ctx.fill();
 
   ctx.fillStyle = palette.darkInk;
-  ctx.font = `700 25px ${FONT_SANS}`;
+  ctx.font = `700 24px ${FONT_SANS}`;
   ctx.fillText(
     privacyMask
       ? '全包行程精选 · 凭证已开启隐私保护'
       : '一码通 · 全部权益核销凭证',
-    cardX + 56,
-    cardY + 78
+    cardX + 52,
+    cardY + 68
   );
 
   ctx.fillStyle = palette.midInk;
-  ctx.font = `500 20px ${FONT_SANS}`;
+  ctx.font = `500 18px ${FONT_SANS}`;
   ctx.fillText(
     privacyMask
       ? '核销码已自动脱敏 · 到店请使用行程页动态二维码'
       : '每项服务独立核销 · 任一步骤失败不消耗整体权益',
-    cardX + 56,
-    cardY + 112
+    cardX + 52,
+    cardY + 100
   );
 
-  const maxVisibleSteps = Math.min(order.steps.length, 6);
-  const startY = cardY + 162;
-  const rowHeight = 96;
+  const maxVisibleSteps = Math.min(order.steps.length, 5);
+  const startY = cardY + 140;
+  const rowHeight = 82;
 
   for (let i = 0; i < maxVisibleSteps; i++) {
     const step = order.steps[i];
     const rowY = startY + i * rowHeight;
 
     ctx.fillStyle = '#FFFFFF';
-    drawRoundRect(ctx, cardX + 34, rowY, cardW - 68, 82, 18);
+    drawRoundRect(ctx, cardX + 32, rowY, cardW - 64, 72, 16);
     ctx.fill();
     ctx.strokeStyle = step.verified
       ? 'rgba(16,185,129,0.35)'
@@ -755,57 +977,58 @@ async function renderOrderPosterCanvas(
 
     ctx.fillStyle = step.verified ? '#059669' : palette.accent;
     ctx.beginPath();
-    ctx.arc(cardX + 64, rowY + 41, 13, 0, Math.PI * 2);
+    ctx.arc(cardX + 60, rowY + 36, 12, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 15px ${FONT_SANS}`;
+    ctx.font = `700 14px ${FONT_SANS}`;
     ctx.fillText(
       step.verified ? '✓' : String(i + 1),
-      cardX + 58,
-      rowY + 47
+      cardX + 55,
+      rowY + 41
     );
 
     ctx.fillStyle = palette.midInk;
-    ctx.font = `600 18px ${FONT_SANS}`;
-    ctx.fillText(`${step.day} · ${step.time}`, cardX + 94, rowY + 34);
+    ctx.font = `600 16px ${FONT_SANS}`;
+    ctx.fillText(`${step.day} · ${step.time}`, cardX + 88, rowY + 29);
 
     ctx.fillStyle = palette.darkInk;
-    ctx.font = `700 23px ${FONT_SANS}`;
-    const stepTitle = wrapTextLines(ctx, step.title, cardW - 290, 1)[0] ?? step.title;
-    ctx.fillText(stepTitle, cardX + 94, rowY + 66);
+    ctx.font = `700 21px ${FONT_SANS}`;
+    const stepTitle =
+      wrapTextLines(ctx, step.title, cardW - 280, 1)[0] ?? step.title;
+    ctx.fillText(stepTitle, cardX + 88, rowY + 57);
 
     const badgeText = step.verified
       ? '已核销'
       : privacyMask
       ? maskVoucherCodeForPoster(step.code)
       : step.code;
-    ctx.font = `700 18px ${FONT_SANS}`;
-    const badgeW = Math.max(92, ctx.measureText(badgeText).width + 28);
+    ctx.font = `700 17px ${FONT_SANS}`;
+    const badgeW = Math.max(88, ctx.measureText(badgeText).width + 26);
     ctx.fillStyle = step.verified ? '#ECFDF5' : palette.accentSoft;
-    drawRoundRect(ctx, cardX + cardW - 54 - badgeW, rowY + 23, badgeW, 36, 10);
+    drawRoundRect(ctx, cardX + cardW - 50 - badgeW, rowY + 19, badgeW, 34, 10);
     ctx.fill();
 
     ctx.fillStyle = step.verified ? '#047857' : palette.darkInk;
-    ctx.fillText(badgeText, cardX + cardW - 54 - badgeW + 14, rowY + 47);
+    ctx.fillText(badgeText, cardX + cardW - 50 - badgeW + 13, rowY + 42);
   }
 
   if (order.steps.length > maxVisibleSteps) {
     ctx.fillStyle = palette.midInk;
-    ctx.font = `600 19px ${FONT_SANS}`;
+    ctx.font = `600 17px ${FONT_SANS}`;
     ctx.fillText(
       `另有 ${order.steps.length - maxVisibleSteps} 项行程服务，扫码或打开行程页查看全部`,
-      cardX + 42,
+      cardX + 38,
       startY + maxVisibleSteps * rowHeight + 16
     );
   }
 
-  const dividerY = cardY + cardH - 216;
+  const dividerY = cardY + cardH - 210;
   drawPerforatedTicketDivider(ctx, cardX, cardW, dividerY, palette.bgBottom);
 
-  const qrSize = 152;
-  const qrX = cardX + 42;
-  const qrY = dividerY + 32;
+  const qrSize = 144;
+  const qrX = cardX + 40;
+  const qrY = dividerY + 28;
   const qrPayload = privacyMask
     ? `https://yunqi.resort/share/trip/${encodeURIComponent(order.packageId)}`
     : order.qrPassCode;
@@ -821,31 +1044,31 @@ async function renderOrderPosterCanvas(
     drawFallbackQrMatrix(ctx, qrX, qrY, qrSize, palette.darkInk);
   }
 
-  const infoX = qrX + qrSize + 34;
+  const infoX = qrX + qrSize + 32;
   ctx.fillStyle = palette.darkInk;
-  ctx.font = `700 26px ${FONT_SANS}`;
+  ctx.font = `700 24px ${FONT_SANS}`;
   ctx.fillText(
     privacyMask ? '同行灵感推荐 · 扫码浏览同款' : '到店出示此一码通',
     infoX,
-    qrY + 42
+    qrY + 40
   );
 
   ctx.fillStyle = palette.midInk;
-  ctx.font = `500 20px ${FONT_SANS}`;
+  ctx.font = `500 18px ${FONT_SANS}`;
   ctx.fillText(
     privacyMask
       ? `${order.destination} · 隐匿订单与核销码，放心分享`
       : `通码凭证：${order.qrPassCode}`,
     infoX,
-    qrY + 78
+    qrY + 76
   );
 
   ctx.fillStyle = palette.accent;
-  ctx.font = `700 20px ${FONT_SANS}`;
+  ctx.font = `700 19px ${FONT_SANS}`;
   ctx.fillText(
     `云栖度假 · ${order.destination}专属礼宾服务`,
     infoX,
-    qrY + 124
+    qrY + 118
   );
 
   return { dataUrl: canvasToDataUrl(ctx.canvas) };
@@ -877,7 +1100,15 @@ export async function generatePosterDataUrl(
   }
 
   if (input.kind === 'product') {
-    return renderProductPosterCanvas(ctx, W, H, input.pkg, input.aiSpec);
+    return renderProductPosterCanvas(
+      ctx,
+      W,
+      H,
+      input.pkg,
+      input.aiSpec,
+      input.photoSrc,
+      input.photoCaption
+    );
   }
 
   const res = await renderOrderPosterCanvas(
@@ -886,7 +1117,9 @@ export async function generatePosterDataUrl(
     H,
     input.order,
     input.themeOverride,
-    input.privacyMask ?? true
+    input.privacyMask ?? true,
+    input.photoSrc,
+    input.photoCaption
   );
   return { dataUrl: res.dataUrl, usedAiSpec: null };
 }

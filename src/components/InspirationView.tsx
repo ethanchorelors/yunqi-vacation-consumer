@@ -201,20 +201,13 @@ export const InspirationView: React.FC<InspirationViewProps> = ({
               : 'h-28'
           }`}
         >
-          {story.mediaPreviewUrl && story.mediaKind === 'video' ? (
-            <video src={story.mediaPreviewUrl} muted playsInline preload="metadata" className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]" aria-label={`${story.title}视频预览`} />
-          ) : story.mediaPreviewUrl ? (
-            <img src={story.mediaPreviewUrl} alt={`${story.title}照片`} className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]" />
-          ) : (
-            <ThemeArtwork
-              theme={story.theme}
-              gradient={story.gradient}
-              compact
-              className="w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.04]"
-            />
-          )}
+          <ThemeArtwork
+            theme={story.theme}
+            gradient={story.gradient}
+            compact
+            className="w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+          />
           <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
-          {story.demoOnly && <span className="absolute top-2 left-2 rounded-full border border-white/35 bg-black/45 px-2 py-0.5 text-[8.5px] font-bold text-white backdrop-blur-sm">本机演示</span>}
           {story.hasVideo && (
             <span
               aria-label="视频游记"

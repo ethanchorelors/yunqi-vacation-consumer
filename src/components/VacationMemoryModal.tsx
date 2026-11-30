@@ -17,7 +17,7 @@ import {
 import { motion } from 'motion/react';
 import { THEME_LIBRARY } from '../data/resortData';
 import { BookingOrder, ThemeKey } from '../types/resort';
-import { THEME_POSTER_PALETTES } from '../utils/generateProductPoster';
+import { THEME_POSTER_PALETTES } from '../utils/posterEngine';
 import { APPLE_EASE, APPLE_SPRING_SHEET } from '../utils/motionPrimitives';
 
 interface MemoryFrame {
@@ -249,7 +249,7 @@ export const VacationMemoryModal: React.FC<VacationMemoryModalProps> = ({
         error?: string;
       };
       if (!res.ok) {
-        throw new Error(data.error || 'Gemini 记忆短片生成服务暂不可用');
+        throw new Error(data.error || '智能记忆短片生成服务暂不可用');
       }
       if (!Array.isArray(data.frames) || data.frames.length === 0) {
         throw new Error('未能解析出有效的幻灯片分镜脚本');
@@ -656,7 +656,7 @@ export const VacationMemoryModal: React.FC<VacationMemoryModalProps> = ({
             <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[var(--pri-d)]">
               <Film className="w-3.5 h-3.5 text-[var(--acc)] shrink-0" />
               <span>
-                Gemini 度假记忆生成器
+                智能度假记忆生成器
                 {isLocalPreview ? ' · 离线模板' : ''}
               </span>
             </div>
@@ -690,7 +690,7 @@ export const VacationMemoryModal: React.FC<VacationMemoryModalProps> = ({
           <div className="rounded-2xl bg-[#182625] text-white h-[240px] flex flex-col items-center justify-center gap-2.5 px-4 text-center">
             <RefreshCw className="w-6 h-6 animate-spin text-amber-300" />
             <div className="text-xs font-extrabold">
-              Gemini 正在分析您的历史照片与行程记录...
+              正在分析您的历史照片与行程记录...
             </div>
             <p className="text-[11px] text-white/70">
               自动编排转场字幕、旅途金句与模拟原声背景音乐
@@ -715,7 +715,7 @@ export const VacationMemoryModal: React.FC<VacationMemoryModalProps> = ({
                 style={{ backgroundColor: 'var(--pri-d)' }}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>重试 Gemini 生成</span>
+                <span>重试智能生成</span>
               </button>
               <button
                 type="button"

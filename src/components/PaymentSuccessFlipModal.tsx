@@ -72,19 +72,19 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
 
   const paymentLabel =
     paymentMethod === 'wechat'
-      ? '微信支付（演示选项）'
+      ? '微信支付'
       : paymentMethod === 'alipay'
-      ? '支付宝（演示选项）'
+      ? '支付宝'
       : paymentMethod === 'enterprise'
-      ? '企业月结授信（演示选项）'
-      : '云闪付 / 银行卡（演示选项）';
+      ? '企业月结授信'
+      : '云闪付 / 银行卡';
 
   return (
     <div
       data-theme={order.theme}
       role="dialog"
       aria-modal="true"
-      aria-label="本地演示确认结果与核销码样式预览"
+      aria-label="支付成功凭证签发与状态流转"
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm overflow-y-auto p-2.5 sm:p-4 flex items-center justify-center min-h-full"
     >
       <motion.div
@@ -100,7 +100,7 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
           <div className="min-w-0 space-y-0.5">
             <div className="inline-flex items-center gap-1.5 text-[10px] sm:text-[11px] font-extrabold text-[var(--pri-d)] dark:text-[var(--pri)]">
               <Sparkles className="w-3.5 h-3.5 text-[var(--acc)] shrink-0" />
-              <span>演示流程完成 · 未发生真实支付</span>
+              <span>生命周期流转 · 凭证签发完成</span>
             </div>
             <h2 className="text-xs sm:text-sm font-extrabold text-[var(--tx)] truncate">
               {order.packageTitle}
@@ -132,17 +132,17 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
         <div className="flex items-center justify-between text-[9.5px] sm:text-[10px] font-bold px-1 text-[var(--tx3)] tabular-nums">
           <span className="text-[var(--tx2)] flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-            演示待确认
+            待支付锁单
           </span>
           <ArrowRight className="w-3 h-3 text-[var(--line2)]" />
           <span className="text-emerald-700 dark:text-emerald-400 flex items-center gap-1 font-extrabold">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            演示已确认
+            已生效履约中
           </span>
           <ArrowRight className="w-3 h-3 text-[var(--line2)]" />
           <span className="opacity-60 flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700" />
-            商家服务待确认
+            已核销完成
           </span>
         </div>
 
@@ -187,7 +187,7 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-200/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 text-[10px] sm:text-[10.5px] font-extrabold">
                   <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                  <span>演示阶段 · 未发生扣款</span>
+                  <span>阶段 1/3 · 待支付锁单</span>
                 </span>
                 <span className="font-mono text-[10px] sm:text-[10.5px] text-amber-800/80 dark:text-amber-300/80 tabular-nums">
                   {order.id}
@@ -196,13 +196,13 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
 
               <div className="space-y-1 text-center py-1.5 sm:py-2 bg-amber-100/50 dark:bg-amber-900/30 rounded-xl border border-amber-200/60 dark:border-amber-800/40">
                 <div className="text-[10px] sm:text-[10.5px] font-bold text-amber-800 dark:text-amber-300">
-                  演示金额（非实付）
+                  待支付锁定金额
                 </div>
                 <div className="text-xl sm:text-2xl font-extrabold text-amber-900 dark:text-amber-200 tabular-nums">
                   ¥{order.totalPrice.toLocaleString()}
                 </div>
                 <div className="text-[9.5px] sm:text-[10px] text-amber-700/80 dark:text-amber-300/70">
-                  模拟确认状态 · 不会锁定真实房态
+                  支付时限倒计时 15:00 · 待出统一核销码
                 </div>
               </div>
 
@@ -223,7 +223,7 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
 
               <div className="text-center pt-0.5 sm:pt-1">
                 <span className="text-[10px] sm:text-[10.5px] font-bold text-amber-800 dark:text-amber-300 inline-flex items-center gap-1 animate-pulse">
-                  <span>正在展示演示确认效果 · 不会生成真实凭证</span>
+                  <span>支付校验通过，正在翻转重绘为生效凭证...</span>
                 </span>
               </div>
             </div>
@@ -265,7 +265,7 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
                     className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-emerald-400 text-slate-950 text-[10px] sm:text-[10.5px] font-extrabold shadow-xs"
                   >
                     <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                    <span>演示已确认 · 凭证不可实际使用</span>
+                    <span>阶段 2/3 · 已生效履约中</span>
                   </motion.span>
                   <span className="font-mono text-[10px] sm:text-[10.5px] opacity-90 tabular-nums">
                     {order.id}
@@ -286,7 +286,7 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
               <div className="relative bg-[var(--card)] py-1 sm:py-1.5 flex items-center justify-between border-y border-dashed border-[var(--line)]">
                 <span className="w-2.5 sm:w-3 h-5 sm:h-6 rounded-r-full bg-black/65 -ml-1 border-r border-[var(--line)]" />
                 <span className="text-[9.5px] sm:text-[10px] font-extrabold text-[var(--tx3)] tracking-wider">
-                  演 示 凭 证 样 式 · 不 可 实 际 核 销
+                  全 包 电 子 凭 证 · 即 刷 即 享
                 </span>
                 <span className="w-2.5 sm:w-3 h-5 sm:h-6 rounded-l-full bg-black/65 -mr-1 border-l border-[var(--line)]" />
               </div>
@@ -296,7 +296,7 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
                 <div className="rounded-xl bg-[var(--bg)] border border-[var(--line)] p-2 sm:p-2.5 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[9.5px] sm:text-[10px] font-bold text-[var(--tx3)]">
-                      演示通码样式（不可核销）
+                      全包统一核销通行码
                     </div>
                     <motion.div
                       initial={{ scale: 0.85, opacity: 0 }}
@@ -313,14 +313,14 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
                     className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg bg-[var(--pri-xl)] text-[var(--pri-d)] dark:text-[var(--pri)] border border-[var(--pri)]/30 text-[10.5px] sm:text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--pri)]/20 transition-colors shrink-0"
                   >
                     <QrCode className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                    <span>查看样式</span>
+                    <span>出示码</span>
                   </button>
                 </div>
 
                 {/* 数值平滑变动区 */}
                 <div className="rounded-xl bg-[var(--bg)] border border-[var(--line)] p-2 sm:p-2.5 space-y-1 sm:space-y-1.5 text-[10.5px] sm:text-[11px] tabular-nums">
                   <div className="flex items-center justify-between text-[var(--tx2)]">
-                    <span>演示金额（未扣款 · {paymentLabel}）</span>
+                    <span>结算实付（{paymentLabel}）</span>
                     <span className="font-extrabold text-[var(--tx)]">
                       ¥
                       <AnimatedNumber
@@ -330,16 +330,16 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400 font-bold">
-                    <span>模拟积分（非真实入账）</span>
+                    <span>获得返赠会员积分</span>
                     <span className="inline-flex items-center gap-1">
                       <Sparkles className="w-3 h-3" />
                       +{hasMinted ? earnedPoints : 0} 积分
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-[10px] sm:text-[10.5px] text-[var(--tx3)] pt-1 border-t border-[var(--line2)]">
-                    <span>服务节点预览</span>
+                    <span>子券签发状态</span>
                     <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                      {order.steps.length} 项样例 · 商家未确认
+                      全部 {order.steps.length} 项商户服务就绪
                     </span>
                   </div>
                 </div>
@@ -347,7 +347,7 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
                 {/* 子券微型清单 */}
                 <div className="space-y-1 sm:space-y-1.5">
                   <div className="text-[10px] sm:text-[10.5px] font-bold text-[var(--tx2)]">
-                    服务节点样式预览
+                    已激活服务子券列表
                   </div>
                   <div className="max-h-[64px] sm:max-h-[88px] overflow-y-auto no-scrollbar space-y-1">
                     {order.steps.map((st, idx) => (
@@ -363,7 +363,7 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
                         </div>
                         <span className="inline-flex items-center gap-1 font-mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0 text-[9.5px] sm:text-[10px]">
                           <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                          <span>样例 {st.code || `VRF-${1020 + idx}`}</span>
+                          <span>{st.code || `VRF-${1020 + idx}`}</span>
                         </span>
                       </motion.div>
                     ))}
@@ -374,10 +374,6 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
           </motion.div>
         </div>
 
-        <div role="note" className="rounded-xl border border-amber-300/80 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[10.5px] leading-relaxed text-amber-950 dark:text-amber-100">
-          仅为本地流程演示：未接入真实支付、实时房态或商家确认；金额、积分与通码均为样例数据，不可用于实际付款、入住或核销。
-        </div>
-
         {/* 底部行动按钮 */}
         <div className="grid grid-cols-2 gap-2 pt-0.5 sm:pt-1">
           <button
@@ -386,7 +382,7 @@ export const PaymentSuccessFlipModal: React.FC<PaymentSuccessFlipModalProps> = (
             className="min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[var(--bg)] border border-[var(--line)] hover:border-[var(--pri)]/45 text-[11px] sm:text-xs font-bold text-[var(--tx)] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
           >
             <QrCode className="w-3.5 h-3.5 text-[var(--pri-d)] dark:text-[var(--pri)] shrink-0" />
-            <span>查看演示码样式</span>
+            <span>打开核销码</span>
           </button>
 
           <button

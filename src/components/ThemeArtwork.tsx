@@ -1,11 +1,21 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { getResortCover } from '../data/resortImagery';
 import { GradientSlot, ThemeKey } from '../types/resort';
+
+const LOADED_IMAGE_URLS = new Set<string>();
 
 interface ThemeArtworkProps {
   theme: ThemeKey;
   gradient?: GradientSlot;
   className?: string;
   compact?: boolean;
+  photoSrc?: string;
+  alt?: string;
+  disablePhoto?: boolean;
+  eager?: boolean;
+  showLoadingIndicator?: boolean;
+  reduceMotion?: boolean;
 }
 
 const GRADIENT_CLASS: Record<GradientSlot, string> = {
@@ -20,11 +30,46 @@ export const ThemeArtwork: React.FC<ThemeArtworkProps> = ({
   gradient = 'g1',
   className = '',
   compact = false,
+  photoSrc,
+  alt = '',
+  disablePhoto = false,
+  eager = false,
+  showLoadingIndicator = false,
+  reduceMotion = false,
 }) => {
+  const resolvedPhoto = disablePhoto ? null : photoSrc || getResortCover(theme);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const [photoLoaded, setPhotoLoaded] = useState(() =>
+    Boolean(resolvedPhoto && LOADED_IMAGE_URLS.has(resolvedPhoto))
+  );
+
+  useLayoutEffect(() => {
+    setPhotoFailed(false);
+    if (!resolvedPhoto) {
+      setPhotoLoaded(false);
+      return;
+    }
+    const imgEl = imgRef.current;
+    if (
+      LOADED_IMAGE_URLS.has(resolvedPhoto) ||
+      (imgEl && imgEl.complete && imgEl.naturalWidth > 0)
+    ) {
+      LOADED_IMAGE_URLS.add(resolvedPhoto);
+      setPhotoLoaded(true);
+    } else {
+      setPhotoLoaded(false);
+    }
+  }, [resolvedPhoto]);
+
+  const isLoading = Boolean(
+    showLoadingIndicator && resolvedPhoto && !photoFailed && !photoLoaded
+  );
+
   return (
     <div
       className={`relative overflow-hidden select-none ${GRADIENT_CLASS[gradient]} ${className}`}
-      aria-hidden="true"
+      aria-hidden={alt ? undefined : true}
     >
       {/* Subtle atmospheric light orb */}
       <div
@@ -280,6 +325,49 @@ export const ThemeArtwork: React.FC<ThemeArtworkProps> = ({
           </g>
         )}
       </svg>
+      {resolvedPhoto && !photoFailed && (
+        <img
+          ref={imgRef}
+          src={resolvedPhoto}
+          alt={alt}
+          loading={eager ? 'eager' : 'lazy'}
+          referrerPolicy="no-referrer"
+          onLoad={() => {
+            if (resolvedPhoto) {
+              LOADED_IMAGE_URLS.add(resolvedPhoto);
+            }
+            setPhotoLoaded(true);
+          }}
+          onError={() => setPhotoFailed(true)}
+          className={`absolute inset-0 w-full h-full object-cover ${
+            showLoadingIndicator
+              ? `${reduceMotion ? '' : 'transition-opacity duration-200 '}${
+                  photoLoaded ? 'opacity-100' : 'opacity-0'
+                }`
+              : ''
+          }`}
+        />
+      )}
+      {isLoading && (
+        <div
+          role="status"
+          aria-label="正在加载高清实景图"
+          className="absolute inset-0 z-[2] flex items-center justify-center pointer-events-none"
+        >
+          <div
+            className={`absolute inset-0 bg-gradient-to-tr from-black/25 via-white/12 to-black/20 ${
+              reduceMotion ? '' : 'animate-pulse'
+            }`}
+          />
+          <span className="relative w-9 h-9 rounded-full bg-black/45 backdrop-blur-md border border-white/15 shadow-lg flex items-center justify-center">
+            <Loader2
+              className={`w-[18px] h-[18px] text-white/90 ${
+                reduceMotion ? '' : 'animate-spin'
+              }`}
+            />
+          </span>
+        </div>
+      )}
     </div>
   );
 };
